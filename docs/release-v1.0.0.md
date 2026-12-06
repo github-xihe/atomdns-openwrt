@@ -63,4 +63,4 @@ uci commit dhcp
 - WebUI/API 无认证，9099 仅限内网。
 - 5353 常被 avahi 占用，因此默认使用 5335。
 
-完整说明见仓库 [README](https://github.com/LianXia233/atomdns-openwrt#readme)。
+完整说明见仓库 [README](https://github.com/github-xihe/atomdns-openwrt#readme)。

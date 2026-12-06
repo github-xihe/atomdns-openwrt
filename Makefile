@@ -5,16 +5,16 @@
 # procd 脚本 + LuCI 页面」打成一个 apk。
 #
 # 用法（详见 README.md）：
-#   VERSION=1.0.0 ./build-bundle.sh atomdns-linux-arm64.tar.gz config_rust.zip dist
-#   cp dist/atomdns-openwrt-1.0.0-aarch64.tar.gz <sdk>/dl/
+#   VERSION=1.1.0 ./build-bundle.sh atomdns-linux-arm64.tar.gz config_rust.zip dist
+#   cp dist/atomdns-openwrt-1.1.0-aarch64.tar.gz <sdk>/dl/
 #   cp Makefile <sdk>/package/atomdns/Makefile
 #   cd <sdk> && make package/atomdns/compile V=s
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=atomdns
-PKG_VERSION:=1.0.0
-PKG_RELEASE:=3
+PKG_VERSION:=1.1.0
+PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=jasonxtt <https://github.com/jasonxtt/atomdns>
@@ -28,7 +28,7 @@ ATOMDNS_ARCH?=aarch64
 # 预编译包：由 build-bundle.sh 生成。CI 会在打包时把真实 sha256 通过 PKG_HASH 传入；
 # 本地构建也要先跑 build-bundle.sh 并同步这个值。
 PKG_SOURCE:=atomdns-openwrt-$(PKG_VERSION)-$(ATOMDNS_ARCH).tar.gz
-PKG_SOURCE_URL:=https://github.com/LianXia233/atomdns-openwrt/releases/download/v$(PKG_VERSION)
+PKG_SOURCE_URL:=https://github.com/github-xihe/atomdns-openwrt/releases/download/v$(PKG_VERSION)
 PKG_HASH:=0000000000000000000000000000000000000000000000000000000000000000
 PKG_BUILD_DIR:=$(BUILD_DIR)/atomdns-openwrt-$(PKG_VERSION)-$(ATOMDNS_ARCH)
 
