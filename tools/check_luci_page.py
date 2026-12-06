@@ -32,7 +32,7 @@ def main():
         page.wait_for_selector("text=高级设置", timeout=25000)
 
         body = page.inner_text("body")
-        for key in ["AtomDNS", "运行中", "打开 WebUI", "5335", "9099", "v0.6.6",
+        for key in ["AtomDNS", "运行中", "打开 WebUI", "5335", "9099", "v1.1.0",
                     "DNS 接管", "已接管", "高级设置", "运行模式", "RealIP",
                     "SOCKS5 代理", "保存并重启"]:
             print(("OK   " if key in body else "MISS ") + key)

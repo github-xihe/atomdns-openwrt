@@ -15,7 +15,7 @@ on:
       version:
         description: 'Release version (vX.Y.Z)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.1.0'
       publish:
         description: 'Create/update the GitHub Release for this version'
         type: boolean
@@ -27,9 +27,9 @@ permissions:
 env:
   # 上游 AtomDNS 源码与配套配置：源码按 tag 浅克隆，并校验提交哈希
   # （GitHub 自动生成的 tag tarball 字节会变化，不能拿它当稳定校验值）
-  UPSTREAM_TAG: v0.6.6
-  UPSTREAM_COMMIT: b99b082ddfb208fb41b35a7edd420c4f02437078
-  CONFIG_ZIP_SHA256: 88a6332d83ebbe81d01ffcbd622b4afc3901689913a4dca327665ab1e0b0f84b
+  UPSTREAM_TAG: v0.7.1
+  UPSTREAM_COMMIT: e9558b64dd436695800b8502eff135f1be80004e
+  CONFIG_ZIP_SHA256: 4a610c1477571f11dd0136ac9738cdbcc33050d125a9ad20d0a2ac8adc9a4868
   RUST_TOOLCHAIN: '1.96.0'
   ZIGLANG_VERSION: '0.17.1'
   CARGO_ZIGBUILD_VERSION: '0.24.1'
