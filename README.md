@@ -25,7 +25,7 @@
 | `aarch64_cortex-a53` | mediatek/filogic（Filogic 820/830）、qualcommax | `aarch64-unknown-linux-musl` |
 | `aarch64_generic` | rockchip/armv8、armsr/armv8、bcm4908 等通用 arm64 | `aarch64-unknown-linux-musl` |
 
-> **发布版本 v1.1.0** 是打包版本号；内置程序由上游 AtomDNS **v0.7.1** 源码编译，
+> **发布版本 v1.2.0** 是打包版本号；内置程序由上游 AtomDNS **v0.7.1** 源码编译，
 > 使用 **rustup 官方工具链**（`x86_64-unknown-linux-musl` / `aarch64-unknown-linux-musl`
 > + `cargo-zigbuild`）生成静态 musl 二进制；同一份 arm64 二进制按各 SDK 的包架构分别打 apk。
 > OpenWrt SDK 只负责打包，**不在 OpenWrt 里编译 Rust**。
@@ -36,15 +36,14 @@
 | | 功能 | 说明 |
 | --- | --- | --- |
 | 🧩 | **单包安装** | 一个 `.apk` 内含程序、配置、LuCI、接管脚本，无额外依赖 |
-| 🔀 | **DNS 自动接管** | 启动即把 LAN 的 `:53` 交给 dnsmasq，再转发到 AtomDNS `:5335` |
-| ↩️ | **可逆恢复** | 停止服务自动还原 dnsmasq 配置并删除接管规则，断网风险为零 |
-| 🛡 | **失败安全** | 进程/端口没起来时不接管，保持原 DNS 不变 |
-| 🖥 | **LuCI 控制台** | 状态、PID、内存、版本、接管开关、端口/模式/SOCKS 高级设置 |
+| 🔀 | **直接接管 53** | AtomDNS 自己监听 `:53`，dnsmasq 退到 `127.0.0.1:5353` 只答 DHCP 名字 |
+| ↩️ | **可逆恢复** | 停止服务后等进程退出，再把 dnsmasq 还回 `:53` 并删除接管规则 |
+| 🛡 | **失败安全** | 进程/端口没起来时自动回滚：撤掉 nft、dnsmasq 还回 `:53`，DNS 不断 |
+| 🧱 | **静态 nft 规则** | 接管写进 `/etc/nftables.d/20-dns-hijack.nft`，`fw4 reload` 后依然生效 |
+| 🧭 | **硬编码 DNS 兜底** | `br-lan` 上任何 53 流量都收回本机，写死 8.8.8.8 的设备也走分流 |
+| 🖥 | **LuCI 控制台** | 状态、PID、内存、版本、端口/模式/SOCKS 高级设置 |
 | 📜 | **内置日志** | 中文标注 + 按来源/级别细分，不跳转系统日志页 |
 | 🚀 | **代理友好** | 默认 RealIP，国外 DoH 经 HomeProxy/sing-box 的 TUN 自动代理 |
-| 🔁 | **开机守卫** | 禁用自启后重启，也会自动还原 dnsmasq，不会留下坏配置 |
-| 🛡 | **接管保活** | 每 30s 自检 nft 链与 dnsmasq 上游，被 HomeProxy/fw4 重置时自动恢复 |
-| 🧑‍💻 | **真实客户端** | 可切 `direct` 模式让审计/日志显示 LAN 真实源 IP |
 | 🧬 | **构建注入** | CI 自动更新 SRS 规则、注入腾讯 DoH/DoT 与直连白名单 |
 | 🧪 | **CI 构建** | GitHub Actions：amd64/arm64 二进制一次编译 → 各平台 SDK 打包 → 自动发布 Release |
 
@@ -53,7 +52,7 @@
 ### 1. 确认包架构
 
 每个平台 × 发行线各有一个 apk，文件名形如
-`atomdns-1.1.0-r1-<arch>-<openwrt-25.12|openwrt-snapshot|immortalwrt-25.12>.apk`。
+`atomdns-1.2.0-r1-<arch>-<openwrt-25.12|openwrt-snapshot|immortalwrt-25.12>.apk`。
 先在路由器上查自己的包架构：
 
 ```sh
@@ -62,9 +61,9 @@ grep -m1 'DISTRIB_ARCH' /etc/openwrt_release
 
 | 查到的 `DISTRIB_ARCH` | 选哪个 apk |
 | --- | --- |
-| `x86_64` | `atomdns-1.1.0-r1-x86_64-openwrt-25.12.apk`（或 `-openwrt-snapshot`） |
-| `aarch64_cortex-a53` | `atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk` |
-| `aarch64_generic` | `atomdns-1.1.0-r1-aarch64_generic-openwrt-25.12.apk` |
+| `x86_64` | `atomdns-1.2.0-r1-x86_64-openwrt-25.12.apk`（或 `-openwrt-snapshot`） |
+| `aarch64_cortex-a53` | `atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk` |
+| `aarch64_generic` | `atomdns-1.2.0-r1-aarch64_generic-openwrt-25.12.apk` |
 
 发行线后缀只表示用哪套 SDK 打包，内容是同一份静态 musl 二进制：
 
@@ -78,83 +77,80 @@ ImmortalWrt 与 OpenWrt 的包架构名一致、apk 格式同为 apk-tools 3，�
 ### 2. 安装
 
 ```sh
-scp atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk root@<router>:/tmp/
+scp atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk root@<router>:/tmp/
 ssh root@<router>
-apk add --allow-untrusted /tmp/atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk
+apk add --allow-untrusted /tmp/atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk
 ```
 
 > 自建包没有签名索引，必须带 `--allow-untrusted`。
 
 安装完成后：
 
-- DNS：`<router>:5335`（UDP/TCP）
+- DNS：`<router>:53`（UDP/TCP，AtomDNS 直接监听）
+- dnsmasq：自动挪到 `127.0.0.1:5353`，只答 DHCP 名字（`.lan`）
 - WebUI：`http://<router>:9099/`
 - LuCI：**服务 → AtomDNS**
 - 配置目录：`/etc/atomdns/`
 
-### 3. 让 dnsmasq 转发给 AtomDNS
+### 3. 确认接管状态
 
 ```sh
-uci set dhcp.@dnsmasq[0].noresolv='1'
-uci -q delete dhcp.@dnsmasq[0].server
-uci add_list dhcp.@dnsmasq[0].server='127.0.0.1#5335'
-uci commit dhcp
-/etc/init.d/dnsmasq restart
+nft list chain inet fw4 dns_hijack      # 两条 redirect to :53
+uci get dhcp.@dnsmasq[0].port           # 5353
+dig @<router> www.baidu.com +short      # 能出结果
 ```
 
-> 服务启动时也会自动做同样的事（含回滚快照），手动执行只是为了初始化确认。
+> 服务启动时会自动完成上面这些改动（含回滚快照），这里只是确认。
 
 ## 🧠 DNS 接管原理
 
-很多路由器上 HomeProxy/sing-box 会抢先劫持 LAN 的 53 端口：
+AtomDNS 自己监听 `:53`（上游官方配置本来就是 `:53`），dnsmasq 被挪到
+`127.0.0.1:5353` 只负责 DHCP 名字；接管规则是一条**静态 fw4 include**，
+不是运行时临时表：
 
 ```text
-sing-box prerouting_prematch   priority dstnat - 1
-sing-box prerouting            priority dstnat + 2   → LAN :53 DNAT 到 TUN
-dnsmasq prerouting             priority dstnat + 5   （被压在后面）
-```
-
-所以只改 dnsmasq 上游并不生效。本包在更早的位置插入自己的 nat 链：
-
-```text
-table inet atomdns
-└── chain prerouting          priority dstnat - 10
-    ├── iifname br-lan udp dport 53 redirect to :53
-    └── iifname br-lan tcp dport 53 redirect to :53
+/etc/nftables.d/20-dns-hijack.nft        （fw4 自动 include 进 inet fw4 表）
+chain dns_hijack {
+    type nat hook prerouting priority dstnat - 5; policy accept;
+    iifname "br-lan" udp dport 53 counter redirect to :53
+    iifname "br-lan" tcp dport 53 counter redirect to :53
+}
 ```
 
 ```text
-LAN 客户端 ──:53──▶ dnsmasq（本地 DHCP 名字）
-                        │
-                        └──▶ 127.0.0.1:5335 AtomDNS
-                                  ├── 国内：DoH 阿里（直连）
-                                  └── 国外：DoH Google/Cloudflare（经 sing-box 代理）
+LAN 客户端 ──:53──▶ nft dns_hijack（dstnat - 5）──▶ AtomDNS :53
+                                                     ├── 国内：阿里/腾讯 DoH（直连）
+                                                     ├── 国外：Google/Cloudflare DoH（经 sing-box）
+                                                     └── lan_dns ──▶ dnsmasq 127.0.0.1:5353
 ```
 
-- 原 `noresolv` / `server` 快照保存在 `/etc/atomdns/dns-takeover.state`；
-- 停止服务时删表、还原快照，LAN 立即回到 HomeProxy 的 DNS；
-- 生命周期与失败安全：
+为什么用静态 include 而不是脚本建表：`fw4 reload`、防火墙重启、HomeProxy 重新
+加载都不会清掉它，只有 `atomdns-dnsctl restore` 才删。priority 取 `dstnat - 5`，
+早于 sing-box 的 `dstnat - 1` / `dstnat + 2`，抢不走。
+
+原 dnsmasq 端口、`dns_redirect`、DHCP option 6 的快照在
+`/etc/atomdns/dns-takeover.state`，`restore` 时逐项还原。
 
 | 操作 | 行为 |
 | --- | --- |
-| `start` / 开机 | 等进程和端口就绪后接管；失败则不改 DNS |
-| `stop` | 删除 nft 表、还原 dnsmasq |
+| `start` / 开机 | 先把 dnsmasq 挪到 5353，再拉起 AtomDNS，就绪后写 nft 规则 |
+| 启动失败 | AtomDNS 没进程/没监听 53 → 回滚：删 nft、dnsmasq 还回原端口，DNS 不断 |
+| `stop` | 等 AtomDNS 退出 → dnsmasq 回 53 → 删除 nft 规则（顺序不可反） |
 | `restart` | 先还原再接管（幂等） |
 | `disable` + `stop` | 停止并还原，重启后不再接管 |
-| 禁用自启后重启 | `atomdns-recover` 自动还原 |
-| 卸载 | `prerm` 先还原再停止 |
+| 卸载 | `prerm` 先 `stop`（触发还原）再清理 |
 
 ## 🖥 LuCI 页面
 
 **服务 → AtomDNS**（纯 JS 视图 + rpcd ACL，不使用 Lua）：
 
 - **服务状态**：运行中/已停止、PID、运行时长、内存/线程、程序/WebUI 版本；
-- **DNS 接管**：已接管/未接管、`LAN :53 → dnsmasq → AtomDNS`；
+- **DNS 接管**：已接管/未接管、`LAN(br-lan) :53 → AtomDNS :53`、`dnsmasq :5353`；
 - **配置 schema**：读 `/api/v1/system/health`，全新安装显示“程序要求 8，已应用 0”；
 - **日志**：分四块——接管与服务 / 应用错误 / 应用警告 / 应用信息，
   级别和来源用中文标注（如 `01:38:07 [错误] DNS 接管 · …`），日志正文保持原文；
 - **操作**：启动 / 停止 / 重启 / 停止并禁用自启 / 打开 WebUI；
-- **高级设置**：立即接管、取消接管、DNS 端口、RealIP/FakeIP、SOCKS5、保存并重启。
+- **高级设置**：重新接管、AtomDNS 监听端口、RealIP/FakeIP、SOCKS5、保存并重启。
 
 > 保存配置时先备份、写后跑 `atomdns check` 校验，失败自动回滚；并发保存已串行化。
 
@@ -174,37 +170,42 @@ LAN 客户端 ──:53──▶ dnsmasq（本地 DHCP 名字）
   - 单个规则下载失败只告警，保留随包版本，不阻塞发布（`RULES_STRICT=1` 可改为失败）；
   - 构建记录写入 `webinfo/rules-updated.json`。
 
-> 关闭在线规则更新：`UPDATE_RULES=0 VERSION=1.1.0 ./build-bundle.sh ...`
+> 关闭在线规则更新：`UPDATE_RULES=0 VERSION=1.2.0 ./build-bundle.sh ...`
 
-## 🔁 接管保活
+## 🧱 接管规则为什么不会丢
 
-服务启动后会运行一个 procd `watchdog` 实例，每 **30 秒**自检：
+旧版的保活 watchdog 已经去掉：接管规则写成 `/etc/nftables.d/20-dns-hijack.nft`，
+由 fw4 在 `inet fw4` 表上下文里自动 include，**每次 `fw4 reload` 都会重新加载**，
+不存在“被重置后要守着修回来”的问题。
 
-- `inet atomdns` 接管链是否存在、`redirect` 目标是否与当前模式一致；
-- dnsmasq 是否仍为 `noresolv=1` 且唯一上游 `127.0.0.1#5335`。
+```sh
+# 查看运行时规则与计数
+nft list chain inet fw4 dns_hijack
 
-被 HomeProxy / fw4 / 手工改动重置时自动修回，并写一条 `保活：…` 日志。
-只有 `/etc/atomdns/takeover.wanted` 存在（当前处于“已接管”意图）时才动手；
-点“取消接管”后不会自己抢回来。LuCI 页面 5 秒轮询并显示保活状态。
+# 手工重装（例如改过 dnsmasq 端口后）
+/usr/bin/atomdns-dnsctl apply
 
-## 🧑‍💻 客户端记录
+# 手工撤销（会还原 dnsmasq 并删规则；服务在跑且监听 53 时会拒绝）
+/usr/bin/atomdns-dnsctl restore
+```
 
-AtomDNS 的客户端身份只取 socket 源地址（不会从 ECS/审计头推断）。因此接管有两种模式：
+`apply` 是幂等的：重复执行只会重写同一个文件并 `fw4 reload`。
 
-| 模式 | 路径 | 客户端记录 | 本地 DHCP 名字（`.lan`） |
-| --- | --- | --- | --- |
-| `relay`（默认） | LAN :53 → dnsmasq → AtomDNS | 统一显示 `127.0.0.1` | ✅ |
-| `direct` | LAN :53 → AtomDNS :5335 | **真实客户端 IP** | ❌（需要就写 hosts） |
+## 🧑‍💻 客户端记录与内网名字
 
-在 LuCI 高级设置「客户端记录」里切换，立即生效；模式记在 `/etc/atomdns/takeover.mode`。
+只有一种模型，没有 `relay`/`direct` 切换：
 
-**国外组与代理**：`foreign` / `foreignecs` 的条目默认 `use_proxy: true`，填写
-`main_proxy` 后优先经 SOCKS 代理解析；为空时直连（仍由 sing-box TUN 分流）。
-为防止 DNS 回环：
+- **客户端身份**：LAN 的 53 由 nft 重定向到本机 AtomDNS，审计与查询日志看到的是**真实客户端 IP**；
+- **内网名字**：AtomDNS 的 `lan_dns` 上游指向 `127.0.0.1:5353`，即挪过去的 dnsmasq，
+  所以 `<host>.lan` 仍能解析（配置里 `.lan` / `.local` / `.home.arpa` / `.arpa` 都送 `lan_dns`）；
+- **代理**：`foreign` / `foreignecs` 默认 `use_proxy: true`，填 `main_proxy` 后优先经 SOCKS；
+  为空时直连（仍由 sing-box TUN 分流）。
+
+防 DNS 回环的三条约束：
 
 - SOCKS 地址只接受 `IP:端口`（如 HomeProxy 的 `127.0.0.1:5330`），**不接受域名**；
-- AtomDNS 自己的上游 DoH 都带 `dial_addr`，连接代理不需要再解析域名；
-- 代理（HomeProxy/sing-box）的内部 DNS 不要指到 AtomDNS `5335`，
+- AtomDNS 自己的 DoH 上游都带 `dial_addr`，连代理不需要再解析域名；
+- 代理（HomeProxy/sing-box）的内部 DNS 不要指到 AtomDNS 的 `:53`，
   保持它自己的 bootstrap/DoH 上游。
 
 ## 🛠 构建
@@ -249,20 +250,20 @@ pip install ziglang cargo-zigbuild
 git clone --depth 1 --branch v0.7.1 https://github.com/jasonxtt/atomdns.git
 cd atomdns
 test "$(git rev-parse HEAD)" = e9558b64dd436695800b8502eff135f1be80004e
-ATOMDNS_BUILD_VERSION=v1.1.0 cargo zigbuild --locked \
+ATOMDNS_BUILD_VERSION=v1.2.0 cargo zigbuild --locked \
   --manifest-path rust/Cargo.toml -p atomdns-native-host --release --target x86_64-unknown-linux-musl
 tar -C rust/target/x86_64-unknown-linux-musl/release \
   --owner=0 --group=0 --numeric-owner -czf /tmp/atomdns-linux-amd64.tar.gz atomdns
 cd -
 
 # 2) 组装源包（ARCH 同时决定源包名与 apk 的 arch）
-ARCH=x86_64 VERSION=1.1.0 ./build-bundle.sh /tmp/atomdns-linux-amd64.tar.gz \
+ARCH=x86_64 VERSION=1.2.0 ./build-bundle.sh /tmp/atomdns-linux-amd64.tar.gz \
   /path/to/config_rust.zip dist
 
 # 3) 进 SDK 打包（架构后缀与 sha256 都从命令行传入，无需改 Makefile）
-HASH=$(sha256sum dist/atomdns-openwrt-1.1.0-x86_64.tar.gz | cut -d' ' -f1)
+HASH=$(sha256sum dist/atomdns-openwrt-1.2.0-x86_64.tar.gz | cut -d' ' -f1)
 mkdir -p <sdk>/package/atomdns && cp Makefile <sdk>/package/atomdns/
-cp dist/atomdns-openwrt-1.1.0-x86_64.tar.gz <sdk>/dl/
+cp dist/atomdns-openwrt-1.2.0-x86_64.tar.gz <sdk>/dl/
 cd <sdk> && make defconfig
 make ATOMDNS_ARCH=x86_64 PKG_HASH="$HASH" package/atomdns/compile V=s
 ```
@@ -271,12 +272,12 @@ make ATOMDNS_ARCH=x86_64 PKG_HASH="$HASH" package/atomdns/compile V=s
 
 ## 📦 发布
 
-当前正式版：**[v1.1.0](https://github.com/github-xihe/atomdns-openwrt/releases/tag/v1.1.0)**
+当前正式版：**[v1.2.0](https://github.com/github-xihe/atomdns-openwrt/releases/tag/v1.2.0)**
 （由 CI 自动构建并发布，tag 指向构建提交）
 
 | 资产 | 说明 |
 | --- | --- |
-| `atomdns-1.1.0-r1-<arch>-<发行线>.apk` | 单包（程序 + 配置 + LuCI + 接管脚本），共 9 个 |
+| `atomdns-1.2.0-r1-<arch>-<发行线>.apk` | 单包（程序 + 配置 + LuCI + 接管脚本），共 9 个 |
 | `SHA256SUMS` | 全部 apk 的校验和 |
 
 命名规则：`<arch>` ∈ `x86_64` / `aarch64_cortex-a53` / `aarch64_generic`，
@@ -291,9 +292,10 @@ make ATOMDNS_ARCH=x86_64 PKG_HASH="$HASH" package/atomdns/compile V=s
 
 1. **默认 RealIP**：FakeIP 需要本机 6666/1053 的 FakeIP 上游，没有时不要切回 fakeip。
 2. **WebUI/API 无认证**：9099 只应暴露在内网。
-3. **端口 5335**：5353 通常被 avahi/mDNS 占用；改端口请用 LuCI 高级设置。
+3. **dnsmasq 会被挪到 5353**：如果该端口被 avahi/mDNS 占用，先停 avahi；
+   不建议改回 53，那是 AtomDNS 的监听端口。
 4. `/etc/atomdns/` 在 apk 保护路径内，升级时新默认值会落成 `*.apk-new`，旧配置保留。
-5. 在线自更新只支持 x86_64；x86_64 以外的设备升级统一走 apk。
+5. 程序自带的在线更新只支持 linux/amd64；arm64 设备升级统一走 apk（配置不会被覆盖）。
 6. SDK 按目录实时解析文件名；仅打 OpenWrt 25.12.6、OpenWrt SNAPSHOT、ImmortalWrt 25.12.2 三条发行线。
 7. 只提供 `x86_64` / `aarch64_cortex-a53` / `aarch64_generic` 三个包架构；
    Raspberry Pi 4/5 等 `aarch64_cortex-a72` / `aarch64_cortex-a76` 平台暂未覆盖。

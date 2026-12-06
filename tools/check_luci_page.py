@@ -32,7 +32,7 @@ def main():
         page.wait_for_selector("text=高级设置", timeout=25000)
 
         body = page.inner_text("body")
-        for key in ["AtomDNS", "运行中", "打开 WebUI", "5335", "9099", "v1.1.0",
+        for key in ["AtomDNS", "运行中", "打开 WebUI", "53", "9099", "v1.2.0",
                     "DNS 接管", "已接管", "高级设置", "运行模式", "RealIP",
                     "SOCKS5 代理", "保存并重启"]:
             print(("OK   " if key in body else "MISS ") + key)
@@ -46,14 +46,9 @@ def main():
             "socks": page.input_value("#atomdns-adv-socks"),
         })
 
-        print("--- 取消接管 ---")
-        page.click("button:has-text('取消接管')")
-        page.wait_for_selector("text=未接管", timeout=20000)
-        print("RESTORE_UI_OK")
-
-        print("--- 立即接管 ---")
-        page.click("button:has-text('立即接管')")
-        page.wait_for_selector("text=已接管", timeout=20000)
+        print("--- 重新接管 ---")
+        page.click("button:has-text('重新接管')")
+        page.wait_for_selector("text=已接管", timeout=30000)
         print("APPLY_UI_OK")
 
         print("--- 保存并重启（值不变） ---")

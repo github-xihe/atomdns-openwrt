@@ -1,39 +1,43 @@
 #!/bin/sh
-# AtomDNS DNS takeover / restore.
+# AtomDNS DNS takeover —— 「AtomDNS 直接监听 53」模型（与上游官方配置一致）
 #
-# Aim: LAN clients resolve through AtomDNS, while local DHCP names still come
-# from dnsmasq. HomeProxy (sing-box auto_redirect) hijacks LAN port 53 at
-# `prerouting priority dstnat - 1` / `dstnat + 2`, so this script installs a
-# nat chain at `dstnat - 10` that pulls LAN port 53 back to the local dnsmasq
-# first, then points dnsmasq's only upstream at AtomDNS.
+# 拓扑：
+#   LAN 客户端 ──:53──▶ nft redirect ──▶ AtomDNS :53
+#                                        └─ lan_dns ──▶ dnsmasq 127.0.0.1:5353（只答 DHCP 名字）
 #
-# Every change is reversible: the original dnsmasq settings are snapshotted in
-# /etc/atomdns/dns-takeover.state and restored by `restore`.
+# 三件事：
+#   1. dnsmasq 从 :53 挪到 :5353，供 AtomDNS 的 lan_dns 查询内网名字；
+#   2. 写 /etc/nftables.d/20-dns-hijack.nft（静态 include，fw4 reload 后仍在），
+#      把 br-lan 上任何 53 流量收回本机，覆盖硬编码 8.8.8.8 之类的设备；
+#   3. DHCP 下发的 DNS 保持/改回路由器自己（option 6）。
+#
+# 全部可逆：原 dnsmasq 端口 / dns_redirect / dhcp_option 快照在
+# /etc/atomdns/dns-takeover.state，restore 时逐项还原。
+#
+# 用法：atomdns-dnsctl status|prepare|apply|restore|cleanup
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-# 串行化短命令；watch 是常驻进程，不能持锁。
-if [ "${1:-}" != "watch" ] && command -v flock >/dev/null 2>&1; then
-	exec 9>/tmp/atomdns-dnsctl.lock
-	flock 9
-fi
-
 CONF=/etc/atomdns/config_custom.yaml
+DEFS=/etc/atomdns/sub_config/forward_local.yaml
 STATE=/etc/atomdns/dns-takeover.state
-WANT=/etc/atomdns/takeover.wanted
-MODE=/etc/atomdns/takeover.mode
-TABLE=atomdns
-PRIO="dstnat - 10"
+NFT_DIR=/etc/nftables.d
+NFT=$NFT_DIR/20-dns-hijack.nft
+MARK="# atomdns-dnsctl managed"
+DNSMASQ_PORT=5353
 
-# relay：LAN :53 -> dnsmasq -> AtomDNS（本地 DHCP 名字可用，审计客户端是 127.0.0.1）
-# direct：LAN :53 -> AtomDNS 5335（审计显示真实客户端；.lan 等本地名字需自行加 hosts）
-mode() {
-	m=$(cat "$MODE" 2>/dev/null)
-	case "$m" in
-		direct|relay) echo "$m" ;;
-		*) echo relay ;;
-	esac
+log() { echo "$*"; }
+die() { echo "$*" >&2; return 1; }
+
+port() {
+	# listen 的值形如 ":53" 或 "0.0.0.0:53"，取最后一个冒号后的端口。
+	awk -F'"' '/^[ \t]*listen:/ { v = $2; sub(/^.*:/, "", v); print v; exit }' "$CONF" 2>/dev/null
+}
+
+dm_port() {
+	v=$(uci -q get dhcp.@dnsmasq[0].port)
+	echo "${v:-53}"
 }
 
 lan_if() {
@@ -42,18 +46,21 @@ lan_if() {
 		return
 	fi
 	iface=$(uci -q get network.lan.device)
-	[ -n "$iface" ] || iface=br-lan
-	echo "$iface"
+	echo "${iface:-br-lan}"
 }
 
-port() {
-	# listen 的值形如 ":5335" 或 "0.0.0.0:5335"，取最后一个冒号后的端口。
-	awk -F'"' '/^[ \t]*listen:/ { v = $2; sub(/^.*:/, "", v); print v; exit }' "$CONF" 2>/dev/null
+lan_ip() {
+	ip=$(uci -q get network.lan.ipaddr)
+	if [ -n "$ip" ]; then
+		echo "$ip"
+		return
+	fi
+	ip -4 addr show dev "$(lan_if)" 2>/dev/null | awk '/inet / { sub(/\/.*/, "", $2); print $2; exit }'
 }
 
 wait_listen() {
 	i=0
-	while [ "$i" -lt 12 ]; do
+	while [ "$i" -lt 15 ]; do
 		netstat -lnu 2>/dev/null | grep -q ":$1[[:space:]]" && return 0
 		netstat -lnt 2>/dev/null | grep -q ":$1[[:space:]]" && return 0
 		i=$((i + 1))
@@ -62,28 +69,162 @@ wait_listen() {
 	return 1
 }
 
+# 端口是否由指定进程持有：bound_by <port> <name>
+# restore 时要确认 dnsmasq 真的在 53 上（AtomDNS 刚退出时可能抢不到端口）
+bound_by() {
+	{
+		netstat -lnup 2>/dev/null
+		netstat -lntp 2>/dev/null
+	} | grep -q ":$1[[:space:]].*$2"
+}
+
 snapshot() {
 	[ -f "$STATE" ] && return 0
+	old=$(uci -q get dhcp.@dnsmasq[0].port)
+	[ "${old:-53}" = "$DNSMASQ_PORT" ] && \
+		log "警告：dnsmasq 已在 :$DNSMASQ_PORT 且没有接管快照，restore 时没有原始端口可还原"
 	{
-		v=$(uci -q get dhcp.@dnsmasq[0].noresolv)
-		[ -n "$v" ] && echo "noresolv=$v"
-		uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | while IFS= read -r s; do
-			[ -n "$s" ] && echo "server=$s"
+		echo "dnsmasq_port=${old:-53}"
+		v=$(uci -q get dhcp.@dnsmasq[0].dns_redirect)
+		[ -n "$v" ] && echo "dns_redirect=$v"
+		uci -q get dhcp.lan.dhcp_option 2>/dev/null | while IFS= read -r option; do
+			[ -n "$option" ] && echo "dhcp_option=$option"
 		done
 	} > "$STATE"
 }
 
-apply_dnsmasq() {
+reload_fw() {
+	if ! command -v fw4 >/dev/null 2>&1; then
+		die "找不到 fw4：本包面向 firewall4，无法应用 nft 接管规则"
+		return 1
+	fi
+	fw4 reload >/dev/null 2>&1
+}
+
+# 保证 dnsmasq 不在 53 上，给 AtomDNS 让位；内网名字仍由它答（AtomDNS 的 lan_dns 指向 5353）
+prepare_dnsmasq() {
+	cur=$(dm_port)
+	redir=$(uci -q get dhcp.@dnsmasq[0].dns_redirect)
+	[ "$cur" = "$DNSMASQ_PORT" ] && [ "$redir" = "0" ] && return 0
+
+	cleanup_legacy
 	snapshot
-	uci set dhcp.@dnsmasq[0].noresolv='1'
-	uci -q delete dhcp.@dnsmasq[0].server
-	uci add_list dhcp.@dnsmasq[0].server="127.0.0.1#$1"
+	uci set dhcp.@dnsmasq[0].port="$DNSMASQ_PORT"
+	uci set dhcp.@dnsmasq[0].dns_redirect='0'
 	uci commit dhcp
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+	i=0
+	while [ "$i" -lt 5 ]; do
+		bound_by "$DNSMASQ_PORT" dnsmasq && break
+		i=$((i + 1))
+		sleep 1
+	done
+	[ "$i" -lt 5 ] || log "警告：dnsmasq 没有在 :$DNSMASQ_PORT 上监听，内网名字会解析失败"
+	log "dnsmasq 已从 :$cur 移到 :$DNSMASQ_PORT（dns_redirect=0）"
+}
+
+# DHCP 下发的 DNS 必须是路由器自己：客户端的 53 才会落到本机（再被 nft 收回）
+ensure_dhcp_dns() {
+	ip=$(lan_ip)
+	[ -n "$ip" ] || return 0
+	list=$(uci -q get dhcp.lan.dhcp_option)
+	[ -n "$list" ] || return 0          # 空 = dnsmasq 默认下发本机地址，无需干预
+	case " $(echo "$list" | tr '\n' ' ') " in
+		*" 6,$ip "*) return 0 ;;
+	esac
+	has6=0
+	kept=""
+	for option in $list; do
+		case "$option" in
+			6,*) has6=1 ;;
+			*) kept="$kept $option" ;;
+		esac
+	done
+	[ "$has6" = 1 ] || return 0          # 没有 option 6 条目时默认就是本机
+	uci -q delete dhcp.lan.dhcp_option
+	for option in $kept; do
+		uci add_list dhcp.lan.dhcp_option="$option"
+	done
+	uci add_list dhcp.lan.dhcp_option="6,$ip"
+	uci commit dhcp
+	log "DHCP 下发的 DNS 已改回路由器 $ip（原 6,* 其它值已作废）"
+}
+
+write_nft() {
+	iface=$1
+	target=$2
+	mkdir -p "$NFT_DIR" || return 1
+	cat > "$NFT.tmp" <<EOF
+$MARK
+## LAN 的 53 统一交给 AtomDNS；dnsmasq 已移到 127.0.0.1:$DNSMASQ_PORT。
+## atomdns-dnsctl restore 会删除本文件并 fw4 reload。
+chain dns_hijack {
+	type nat hook prerouting priority dstnat - 5; policy accept;
+	iifname "$iface" udp dport 53 counter redirect to :$target
+	iifname "$iface" tcp dport 53 counter redirect to :$target
+}
+EOF
+	mv "$NFT.tmp" "$NFT" || return 1
+	reload_fw || { rm -f "$NFT"; return 1; }
+}
+
+remove_nft() {
+	[ -f "$NFT" ] || return 0
+	head -n1 "$NFT" 2>/dev/null | grep -q "atomdns-dnsctl managed" || return 0
+	rm -f "$NFT"
+	reload_fw
+}
+
+# 1.1.0 及以前：动态 inet atomdns 表 + relay 模式的 dnsmasq 上游
+cleanup_legacy_table() {
+	nft list table inet atomdns >/dev/null 2>&1 && nft delete table inet atomdns 2>/dev/null
 }
 
 restore_dnsmasq() {
 	[ -f "$STATE" ] || return 0
+	saved=$(sed -n 's/^dnsmasq_port=//p' "$STATE" | head -n1)
+	[ -n "$saved" ] && uci set dhcp.@dnsmasq[0].port="$saved"
+	redirect=$(sed -n 's/^dns_redirect=//p' "$STATE" | head -n1)
+	if [ -n "$redirect" ]; then
+		uci set dhcp.@dnsmasq[0].dns_redirect="$redirect"
+	else
+		uci -q delete dhcp.@dnsmasq[0].dns_redirect
+	fi
+	if grep -q '^dhcp_option=' "$STATE"; then
+		uci -q delete dhcp.lan.dhcp_option
+		sed -n 's/^dhcp_option=//p' "$STATE" | while IFS= read -r option; do
+			[ -n "$option" ] && uci add_list dhcp.lan.dhcp_option="$option"
+		done
+	else
+		uci -q delete dhcp.lan.dhcp_option
+	fi
+	uci commit dhcp
+
+	# AtomDNS 可能刚收到 TERM 还没真正退出，dnsmasq 第一次不一定抢得到 53；
+	# DNS 断掉等于全网瘫，所以这里有限重试，直到 dnsmasq 自己握住端口。
+	target=$(dm_port)
+	i=0
+	while [ "$i" -lt 4 ]; do
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		sleep 1
+		bound_by "$target" dnsmasq && return 0
+		i=$((i + 1))
+	done
+	die "dnsmasq 没能绑回 :$target（AtomDNS 可能还占着 53），请 /etc/init.d/atomdns stop 后再执行 atomdns-dnsctl restore"
+	return 1
+}
+
+# 升级迁移：1.1.0 及以前的动态 inet atomdns 表、relay 的 dnsmasq 上游与接管标记
+cleanup_legacy() {
+	cleanup_legacy_table
+	rm -f /etc/atomdns/takeover.wanted /etc/atomdns/takeover.mode
+	[ -f "$STATE" ] || return 0
+	# 新格式首行一定是 dnsmasq_port=；其余（含 1.1.0 在「原本没有 noresolv/server」
+	# 时写出的空文件）都按旧格式处理，否则升级后 dnsmasq 会一直指向 5335 这个不存在的上游。
+	grep -q '^dnsmasq_port=' "$STATE" && return 0
+
+	# 旧格式快照只有 noresolv 与 server（旧版不改 dnsmasq 端口），先还原成干净状态，
+	# 否则 dnsmasq 会带着 noresolv=1 + server=127.0.0.1#5335 指向新模型下不存在的上游。
 	nr=$(sed -n 's/^noresolv=//p' "$STATE" | head -n1)
 	if [ -n "$nr" ]; then
 		uci set dhcp.@dnsmasq[0].noresolv="$nr"
@@ -91,141 +232,103 @@ restore_dnsmasq() {
 		uci -q delete dhcp.@dnsmasq[0].noresolv
 	fi
 	uci -q delete dhcp.@dnsmasq[0].server
-	sed -n 's/^server=//p' "$STATE" | while IFS= read -r s; do
-		[ -n "$s" ] && uci add_list dhcp.@dnsmasq[0].server="$s"
+	sed -n 's/^server=//p' "$STATE" | while IFS= read -r upstream; do
+		[ -n "$upstream" ] && uci add_list dhcp.@dnsmasq[0].server="$upstream"
 	done
 	uci commit dhcp
 	rm -f "$STATE"
-	/etc/init.d/dnsmasq restart >/dev/null 2>&1
-}
-
-apply_nft() {
-	nft delete table inet "$TABLE" 2>/dev/null
-	nft add table inet "$TABLE" || return 1
-	if ! nft add chain inet "$TABLE" prerouting "{ type nat hook prerouting priority $PRIO; policy accept; }"; then
-		# 极小概率与另一个进程删除表冲突，重建一次再试。
-		nft add table inet "$TABLE" 2>/dev/null
-		nft add chain inet "$TABLE" prerouting "{ type nat hook prerouting priority $PRIO; policy accept; }" || return 1
-	fi
-	nft add rule inet "$TABLE" prerouting iifname "$1" udp dport 53 counter redirect to ":$2" comment atomdns-lan-dns || return 1
-	nft add rule inet "$TABLE" prerouting iifname "$1" tcp dport 53 counter redirect to ":$2" comment atomdns-lan-dns || return 1
-}
-
-apply() {
-	# start_service 里调用时 procd 还没把进程拉起来，先等它出现。
-	i=0
-	while [ "$i" -lt 12 ] && ! pidof atomdns >/dev/null 2>&1; do
-		i=$((i + 1))
-		sleep 1
-	done
-	pidof atomdns >/dev/null 2>&1 || { echo "atomdns 未运行，忽略接管" >&2; return 1; }
-	p=$(port)
-	[ -n "$p" ] || { echo "配置里找不到 listen 端口" >&2; return 1; }
-	wait_listen "$p" || { echo "AtomDNS 端口 $p 未监听，忽略接管" >&2; return 1; }
-	m=$(mode)
-	target=53
-	[ "$m" = direct ] && target=$p
-	apply_nft "$(lan_if)" "$target" || { echo "nft 规则创建失败" >&2; return 1; }
-	apply_dnsmasq "$p"
-	: > "$WANT"
-	if [ "$m" = direct ]; then
-		echo "已接管 DNS（直连模式）：LAN($(lan_if)) :53 -> AtomDNS 127.0.0.1:$p"
-	else
-		echo "已接管 DNS（中继模式）：LAN($(lan_if)) :53 -> dnsmasq -> 127.0.0.1:$p"
-	fi
-}
-
-restore() {
-	rm -f "$WANT"
-	nft delete table inet "$TABLE" 2>/dev/null
-	restore_dnsmasq
-	echo "已恢复原 DNS 配置"
-}
-
-# 周期性自检：nft 接管链或 dnsmasq 上游被 HomeProxy/fw4/手工改掉时自动修回。
-repair() {
-	[ -f "$WANT" ] || return 0
-	pidof atomdns >/dev/null 2>&1 || return 0
-	p=$(port)
-	[ -n "$p" ] || p=5335
-	wait_listen "$p" || return 1
-
-	need_nft=0
-	m=$(mode)
-	target=53
-	[ "$m" = direct ] && target=$p
-	nft list table inet "$TABLE" 2>/dev/null | grep -q "redirect to :$target" || need_nft=1
-
-	need_dns=0
-	nr=$(uci -q get dhcp.@dnsmasq[0].noresolv)
-	[ "$nr" = "1" ] || need_dns=1
-	srv=$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | tr '\n' ' ')
-	case " $srv " in
-		*" 127.0.0.1#$p "*) ;;
-		*) need_dns=1 ;;
-	esac
-
-	if [ "$need_nft" = 1 ]; then
-		if apply_nft "$(lan_if)" "$target"; then
-			echo "保活：nft 接管链已恢复（redirect :$target）"
-		else
-			echo "保活：nft 接管链恢复失败" >&2
-		fi
-	fi
-	if [ "$need_dns" = 1 ]; then
-		apply_dnsmasq "$p"
-		echo "保活：dnsmasq 上游已恢复为 127.0.0.1#$p"
-	fi
-}
-
-watch() {
-	interval=${1:-30}
-	case "$interval" in ''|*[!0-9]*) interval=30 ;; esac
-	echo "保活已启动（每 ${interval}s 自检）"
-	while :; do
-		/usr/bin/atomdns-dnsctl repair || true
-		sleep "$interval"
-	done
+	log "已清除 1.1.0 的中继上游（dnsmasq 恢复默认上游），改用 53 直连模型"
 }
 
 status() {
-	r=0; pidof atomdns >/dev/null 2>&1 && r=1
-	t=0; nft list table inet "$TABLE" >/dev/null 2>&1 && t=1
-	s=false; [ -f "$STATE" ] && s=true
-	w=0
-	[ -f "$WANT" ] && pgrep -f "atomdns-dnsctl watch" >/dev/null 2>&1 && w=1
-	printf '{"running":%s,"takeover":%s,"watchdog":%s,"mode":"%s","port":"%s","state":%s}\n' \
-		"$r" "$t" "$w" "$(mode)" "$(port)" "$s"
+	running=0
+	pidof atomdns >/dev/null 2>&1 && running=1
+	takeover=0
+	[ -f "$NFT" ] && takeover=1
+	state=false
+	[ -f "$STATE" ] && state=true
+	printf '{"running":%s,"takeover":%s,"port":"%s","dnsmasq_port":"%s","lan_if":"%s","state":%s}\n' \
+		"$running" "$takeover" "$(port)" "$(dm_port)" "$(lan_if)" "$state"
 }
 
-set_mode() {
-	m=${2:-}
-	case "$m" in
-		relay|direct) ;;
-		*) echo "mode 必须是 relay 或 direct" >&2; return 2 ;;
-	esac
-	echo "$m" > "$MODE"
-	if [ -f "$WANT" ] && pidof atomdns >/dev/null 2>&1; then
-		apply
+# AtomDNS 没起来 / 没监听时调用：把 dnsmasq 还回 53。
+# 宁可没有分流代理，也不能让 LAN 的 53 变成无人应答的空洞。
+fail_takeover() {
+	target=$(sed -n 's/^dnsmasq_port=//p' "$STATE" 2>/dev/null | head -n1)
+	log "$1：回滚接管，dnsmasq 还原到 :${target:-原端口}"
+	restore_dnsmasq || return 1
+	rm -f "$STATE"
+	remove_nft
+	return 1
+}
+
+apply() {
+	cleanup_legacy
+	snapshot
+	prepare_dnsmasq || return 1
+
+	i=0
+	while [ "$i" -lt 15 ] && ! pidof atomdns >/dev/null 2>&1; do
+		i=$((i + 1))
+		sleep 1
+	done
+	pidof atomdns >/dev/null 2>&1 || { fail_takeover "atomdns 未运行"; return 1; }
+
+	p=$(port)
+	[ -n "$p" ] || { fail_takeover "配置里找不到 listen 端口"; return 1; }
+	wait_listen "$p" || { fail_takeover "AtomDNS 端口 $p 未监听"; return 1; }
+
+	write_nft "$(lan_if)" "$p" || return 1
+	ensure_dhcp_dns
+
+	if grep -q "udp://127.0.0.1:$DNSMASQ_PORT" "$DEFS" 2>/dev/null; then
+		lan_note="内网名字走 dnsmasq 127.0.0.1:$DNSMASQ_PORT"
 	else
-		echo "客户端记录模式已设为 $m（下次接管时生效）"
+		lan_note="警告：lan_dns 未指向 127.0.0.1:$DNSMASQ_PORT，.lan 可能解析失败"
 	fi
+	log "已接管：LAN($(lan_if)) :53 → AtomDNS :$p；$lan_note"
+}
+
+restore() {
+	from_stop=${1:-}
+
+	# 手工取消接管时 AtomDNS 还占着 53，dnsmasq 无法绑回去：直接拒绝，让用户先 stop。
+	if [ "$from_stop" != "--stopped" ] && [ "$(port)" = "53" ] && pidof atomdns >/dev/null 2>&1; then
+		die "AtomDNS 正在监听 53，请先停止服务再取消接管"
+		return 1
+	fi
+
+	# stop 流程里 procd_kill 刚发出 TERM，给它最多 10 秒真正退出再还端口。
+	if [ "$from_stop" = "--stopped" ]; then
+		i=0
+		while [ "$i" -lt 10 ] && pidof atomdns >/dev/null 2>&1; do
+			i=$((i + 1))
+			sleep 1
+		done
+	fi
+
+	if [ -f "$STATE" ]; then
+		if restore_dnsmasq; then
+			rm -f "$STATE"
+		else
+			# 端口没还回去：留着快照，等 AtomDNS 彻底退出后还能再 restore 一次
+			remove_nft
+			return 1
+		fi
+	fi
+	remove_nft
+	cleanup_legacy
+	log "已恢复原 DNS：dnsmasq 回到 :$(dm_port)，接管规则已删除"
 }
 
 case "${1:-}" in
-	apply) apply ;;
-	restore) restore ;;
-	repair) repair ;;
-	watch) watch "${2:-30}" ;;
-	set-mode) set_mode "$@" ;;
 	status) status ;;
-	recover)
-		# Boot guard: only when atomdns will not start by itself.
-		[ -x /etc/rc.d/S99atomdns ] && exit 0
-		restore_dnsmasq
-		;;
+	prepare) prepare_dnsmasq ;;
+	apply) apply ;;
+	restore) restore "${2:-}" ;;
+	cleanup) cleanup_legacy ;;
 	*)
-		echo "usage: $0 status|apply|restore|repair|watch [SECONDS]|set-mode relay|direct|recover" >&2
+		echo "usage: $0 status|prepare|apply|restore|cleanup" >&2
 		exit 2
 		;;
 esac
