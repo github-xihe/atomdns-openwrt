@@ -37,6 +37,7 @@
 | --- | --- | --- |
 | 🧩 | **单包安装** | 一个 `.apk` 内含程序、配置、LuCI、接管脚本，无额外依赖 |
 | 🔀 | **直接接管 53** | AtomDNS 自己监听 `:53`，dnsmasq 退到 `127.0.0.1:5353` 只答 DHCP 名字 |
+| 🏠 | **内网名字可解析** | 默认配置自带 `lan_dns` → dnsmasq `5353`，`.lan` / `.local` / `.home.arpa` 新装即可用 |
 | ↩️ | **可逆恢复** | 停止服务后等进程退出，再把 dnsmasq 还回 `:53` 并删除接管规则 |
 | 🛡 | **失败安全** | 进程/端口没起来时自动回滚：撤掉 nft、dnsmasq 还回 `:53`，DNS 不断 |
 | 🧱 | **静态 nft 规则** | 接管写进 `/etc/nftables.d/20-dns-hijack.nft`，`fw4 reload` 后依然生效 |
@@ -220,8 +221,8 @@ nft list chain inet fw4 dns_hijack
 2. **binary**：amd64 与 arm64 各编一次静态 musl 二进制（rustup `1.96.0` +
    `cargo-zigbuild`，按 tag 浅克隆并校验上游提交哈希），作为 artifact 复用，避免每个平台重复编译；
 3. **package**：每个矩阵项下载对应 SDK，`build-bundle.sh` 组装源包，
-   用 `make ATOMDNS_ARCH=<arch> PKG_HASH=<源包 sha256> package/atomdns/compile` 打包，
-   校验 apk 的 `arch` 与 `version` 后上传；
+   用 `make ATOMDNS_ARCH=<arch> ATOMDNS_VERSION=<x.y.z> PKG_HASH=<源包 sha256> package/atomdns/compile`
+   打包（`ATOMDNS_VERSION` 与发布 tag 一致），校验 apk 的 `arch` 与 `version` 后上传；
 4. **release**：tag 构建或 `publish=true` 时汇总全部 apk，重算总 `SHA256SUMS`，
    `gh release create` / 已存在则 `gh release upload --clobber`，并把
    `docs/release-<tag>.md` 同步为 Release 说明。
@@ -246,11 +247,14 @@ nft list chain inet fw4 dns_hijack
 rustup target add x86_64-unknown-linux-musl     # 或 aarch64-unknown-linux-musl
 pip install ziglang cargo-zigbuild
 
-# 1) 编译静态二进制（浅克隆上游 tag 并核对提交；ATOMDNS_BUILD_VERSION 决定程序版本号）
+# 1) 编译静态二进制（浅克隆上游 tag 并核对提交）
+#    ATOMDNS_BUILD_VERSION 是「程序版本」，必须写上游 tag（v0.7.1），不要写包版本：
+#    它会进 atomdns version / WebUI「程序版本」/ 更新检查。省略时上游回退到
+#    crate 版本，结果同样是 v0.7.1。
 git clone --depth 1 --branch v0.7.1 https://github.com/jasonxtt/atomdns.git
 cd atomdns
 test "$(git rev-parse HEAD)" = e9558b64dd436695800b8502eff135f1be80004e
-ATOMDNS_BUILD_VERSION=v1.2.0 cargo zigbuild --locked \
+ATOMDNS_BUILD_VERSION=v0.7.1 cargo zigbuild --locked \
   --manifest-path rust/Cargo.toml -p atomdns-native-host --release --target x86_64-unknown-linux-musl
 tar -C rust/target/x86_64-unknown-linux-musl/release \
   --owner=0 --group=0 --numeric-owner -czf /tmp/atomdns-linux-amd64.tar.gz atomdns
@@ -260,12 +264,14 @@ cd -
 ARCH=x86_64 VERSION=1.2.0 ./build-bundle.sh /tmp/atomdns-linux-amd64.tar.gz \
   /path/to/config_rust.zip dist
 
-# 3) 进 SDK 打包（架构后缀与 sha256 都从命令行传入，无需改 Makefile）
+# 3) 进 SDK 打包（架构后缀、版本号与 sha256 都从命令行传入，无需改 Makefile）
 HASH=$(sha256sum dist/atomdns-openwrt-1.2.0-x86_64.tar.gz | cut -d' ' -f1)
 mkdir -p <sdk>/package/atomdns && cp Makefile <sdk>/package/atomdns/
 cp dist/atomdns-openwrt-1.2.0-x86_64.tar.gz <sdk>/dl/
 cd <sdk> && make defconfig
-make ATOMDNS_ARCH=x86_64 PKG_HASH="$HASH" package/atomdns/compile V=s
+# ATOMDNS_VERSION 必须与上面 build-bundle.sh 的 VERSION 一致
+make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.2.0 PKG_HASH="$HASH" \
+  package/atomdns/compile V=s
 ```
 
 产物在 `<sdk>/bin/packages/<arch>/base/atomdns-<version>-r<release>.apk`。
@@ -285,15 +291,18 @@ make ATOMDNS_ARCH=x86_64 PKG_HASH="$HASH" package/atomdns/compile V=s
 
 每个 apk 的 `arch` 与 `version` 均由 CI 用 `apk adbdump` 断言后才上传。
 
-版本策略：`vX.Y.Z` 为打包发布版本；内置 AtomDNS 程序版本由
-`ATOMDNS_BUILD_VERSION` 注入，WebUI 清单（含可选 `/lg/` 毛玻璃界面）同步为该版本。上游源码固定为 `v0.7.1`。
+版本策略：`vX.Y.Z` 是**打包发布版本**（apk 的 `version` 字段、镜像/清单文件名、WebUI 的
+`ui_version`）；**程序版本**（`atomdns version`、WebUI「程序版本」、在线更新检查）固定为
+上游源码 tag `v0.7.1`，由 CI 在编译时通过 `ATOMDNS_BUILD_VERSION="${UPSTREAM_TAG}"` 注入，
+不随本仓库发布号变化。这样排查问题时不会把「包发到 1.2.x」误当成「程序升到了 1.2」。
 
 ## ⚠️ 注意
 
 1. **默认 RealIP**：FakeIP 需要本机 6666/1053 的 FakeIP 上游，没有时不要切回 fakeip。
 2. **WebUI/API 无认证**：9099 只应暴露在内网。
 3. **dnsmasq 会被挪到 5353**：如果该端口被 avahi/mDNS 占用，先停 avahi；
-   不建议改回 53，那是 AtomDNS 的监听端口。
+   不建议改回 53，那是 AtomDNS 的监听端口。默认配置的 `sub_config/forward_local.yaml`
+   里 `lan_dns` 组指向 `udp://127.0.0.1:5353`，真要改 dnsmasq 端口，这一处必须同步改。
 4. `/etc/atomdns/` 在 apk 保护路径内，升级时新默认值会落成 `*.apk-new`，旧配置保留。
 5. 程序自带的在线更新只支持 linux/amd64；arm64 设备升级统一走 apk（配置不会被覆盖）。
 6. SDK 按目录实时解析文件名；仅打 OpenWrt 25.12.6、OpenWrt SNAPSHOT、ImmortalWrt 25.12.2 三条发行线。
