@@ -26,13 +26,15 @@ NFT_DIR=/etc/nftables.d
 NFT=$NFT_DIR/20-dns-hijack.nft
 MARK="# atomdns-dnsctl managed"
 DNSMASQ_PORT=5353
+NL='
+'
 
 log() { echo "$*"; }
 die() { echo "$*" >&2; return 1; }
 
 port() {
-	# listen 的值形如 ":53" 或 "0.0.0.0:53"，取最后一个冒号后的端口。
-	awk -F'"' '/^[ \t]*listen:/ { v = $2; sub(/^.*:/, "", v); print v; exit }' "$CONF" 2>/dev/null
+	# listen 的值形如 ":53" / "0.0.0.0:53" / ':53' / :53，取最后一个冒号后的端口。
+	awk '/^[ \t]*listen:/ { sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]*#.*$/, ""); gsub(/["'\'' \t]/, ""); sub(/^.*:/, ""); print; exit }' "$CONF" 2>/dev/null
 }
 
 dm_port() {
@@ -58,24 +60,23 @@ lan_ip() {
 	ip -4 addr show dev "$(lan_if)" 2>/dev/null | awk '/inet / { sub(/\/.*/, "", $2); print $2; exit }'
 }
 
-wait_listen() {
-	i=0
-	while [ "$i" -lt 15 ]; do
-		netstat -lnu 2>/dev/null | grep -q ":$1[[:space:]]" && return 0
-		netstat -lnt 2>/dev/null | grep -q ":$1[[:space:]]" && return 0
-		i=$((i + 1))
-		sleep 1
-	done
-	return 1
-}
-
 # 端口是否由指定进程持有：bound_by <port> <name>
-# restore 时要确认 dnsmasq 真的在 53 上（AtomDNS 刚退出时可能抢不到端口）
+# apply / restore 时都要确认目标进程真的握住了端口，避免误判其它残留进程。
 bound_by() {
 	{
 		netstat -lnup 2>/dev/null
 		netstat -lntp 2>/dev/null
 	} | grep -q ":$1[[:space:]].*$2"
+}
+
+wait_listen() {
+	i=0
+	while [ "$i" -lt 15 ]; do
+		bound_by "$1" atomdns && return 0
+		i=$((i + 1))
+		sleep 1
+	done
+	return 1
 }
 
 snapshot() {
@@ -87,7 +88,7 @@ snapshot() {
 		echo "dnsmasq_port=${old:-53}"
 		v=$(uci -q get dhcp.@dnsmasq[0].dns_redirect)
 		[ -n "$v" ] && echo "dns_redirect=$v"
-		uci -q get dhcp.lan.dhcp_option 2>/dev/null | while IFS= read -r option; do
+		uci -q -d "$NL" get dhcp.lan.dhcp_option 2>/dev/null | while IFS= read -r option; do
 			[ -n "$option" ] && echo "dhcp_option=$option"
 		done
 	} > "$STATE"
@@ -127,26 +128,21 @@ prepare_dnsmasq() {
 ensure_dhcp_dns() {
 	ip=$(lan_ip)
 	[ -n "$ip" ] || return 0
-	list=$(uci -q get dhcp.lan.dhcp_option)
+	list=$(uci -q -d "$NL" get dhcp.lan.dhcp_option 2>/dev/null)
 	[ -n "$list" ] || return 0          # 空 = dnsmasq 默认下发本机地址，无需干预
-	case " $(echo "$list" | tr '\n' ' ') " in
-		*" 6,$ip "*) return 0 ;;
-	esac
-	has6=0
-	kept=""
-	for option in $list; do
-		case "$option" in
-			6,*) has6=1 ;;
-			*) kept="$kept $option" ;;
-		esac
-	done
-	[ "$has6" = 1 ] || return 0          # 没有 option 6 条目时默认就是本机
+	# 只要存在非本机地址的 option 6 条目，就统一替换为 6,$ip；没有 option 6 或仅含 6,$ip 时无需改动
+	printf '%s\n' "$list" | grep '^6,' | grep -vqFx "6,$ip" || return 0
+
 	uci -q delete dhcp.lan.dhcp_option
-	for option in $kept; do
-		uci add_list dhcp.lan.dhcp_option="$option"
+	printf '%s\n' "$list" | while IFS= read -r option; do
+		case "$option" in
+			''|6,*) ;;
+			*) uci add_list dhcp.lan.dhcp_option="$option" ;;
+		esac
 	done
 	uci add_list dhcp.lan.dhcp_option="6,$ip"
 	uci commit dhcp
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1
 	log "DHCP 下发的 DNS 已改回路由器 $ip（原 6,* 其它值已作废）"
 }
 
@@ -244,7 +240,9 @@ status() {
 	running=0
 	pidof atomdns >/dev/null 2>&1 && running=1
 	takeover=0
-	[ -f "$NFT" ] && takeover=1
+	if [ -f "$NFT" ] && nft list chain inet fw4 dns_hijack >/dev/null 2>&1; then
+		takeover=1
+	fi
 	state=false
 	[ -f "$STATE" ] && state=true
 	printf '{"running":%s,"takeover":%s,"port":"%s","dnsmasq_port":"%s","lan_if":"%s","state":%s}\n' \
@@ -278,7 +276,10 @@ apply() {
 	[ -n "$p" ] || { fail_takeover "配置里找不到 listen 端口"; return 1; }
 	wait_listen "$p" || { fail_takeover "AtomDNS 端口 $p 未监听"; return 1; }
 
-	write_nft "$(lan_if)" "$p" || return 1
+	if ! write_nft "$(lan_if)" "$p"; then
+		[ "$p" != "53" ] && fail_takeover "写入或加载 nft 规则失败"
+		return 1
+	fi
 	ensure_dhcp_dns
 
 	if grep -q "udp://127.0.0.1:$DNSMASQ_PORT" "$DEFS" 2>/dev/null; then

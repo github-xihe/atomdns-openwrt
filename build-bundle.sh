@@ -84,7 +84,7 @@ else
 	echo "跳过分流规则在线更新（UPDATE_RULES=0）"
 fi
 
-# 发布版本号写进 WebUI 清单（主界面 + 可选毛玻璃 /lg/ 界面），避免发布 v1.1.0 时界面仍显示上游版本。
+# 发布版本号写进 WebUI 清单（主界面 + 可选毛玻璃 /lg/ 界面），避免发布新版本时界面仍显示上游版本。
 for MANIFEST in \
 	"$TMP/$NAME/config/ui/main/ui-manifest.json" \
 	"$TMP/$NAME/config/ui/lg/ui-manifest.json" \

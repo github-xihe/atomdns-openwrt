@@ -41,6 +41,7 @@ start_service() {
 # rc.common 在 procd 收到实例之后才调用 service_started，此时进程才会真正
 # 被拉起；dnsctl apply 自己会等 pidof/端口就绪，失败时保持原 DNS 不动。
 service_started() {
+	[ -f "$ATOMDNS_DIR/$ATOMDNS_CONF" ] || return 0
 	/usr/bin/atomdns-dnsctl apply
 }
 

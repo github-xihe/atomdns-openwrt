@@ -14,7 +14,7 @@
  *   - fs.read /etc/atomdns/config_custom.yaml：DNS / API 监听端口
  *   - fs.read /etc/atomdns/ui/main/ui-manifest.json：WebUI 版本
  *   - fs.read /etc/atomdns/webinfo/rust_config_update_state.json：配置 schema
- *   - fs.stat /etc/rc.d/S99atomdns：开机自启
+ *   - fs.exec /etc/init.d/atomdns enabled：开机自启
  *   - /proc/<pid>/status、/proc/<pid>/stat、/proc/uptime：内存、线程、运行时长
  */
 
@@ -33,7 +33,6 @@ var ROOT     = '/etc/atomdns';
 var CONF     = ROOT + '/config_custom.yaml';
 var MANIFEST = ROOT + '/ui/main/ui-manifest.json';
 var STATE    = ROOT + '/webinfo/rust_config_update_state.json';
-var STARTER  = '/etc/rc.d/S99atomdns';
 
 function sh(path, args) {
 	return fs.exec(path, args || []).catch(function() {
@@ -43,10 +42,6 @@ function sh(path, args) {
 
 function rd(path) {
 	return fs.read(path).catch(function() { return ''; });
-}
-
-function exists(path) {
-	return fs.stat(path).then(function() { return true; }).catch(function() { return false; });
 }
 
 function parseConfig(text) {
@@ -117,7 +112,7 @@ function loadStatus() {
 	return Promise.all([
 		sh(BIN, [ 'version' ]),
 		callServiceList('atomdns', true).catch(function() { return {}; }),
-		exists(STARTER),
+		sh(INIT, [ 'enabled' ]),
 		rd(CONF),
 		rd(MANIFEST),
 		rd(STATE),
@@ -131,7 +126,7 @@ function loadStatus() {
 			version: (results[0].stdout || '').trim(),
 			running: false,
 			pid: null,
-			enabled: results[2],
+			enabled: results[2].code === 0,
 			cfg: parseConfig(results[3] || ''),
 			uiVersion: '',
 			schema: null,

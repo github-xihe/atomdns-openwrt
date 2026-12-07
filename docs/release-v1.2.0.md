@@ -84,10 +84,12 @@ LAN 客户端 ──:53──▶ nft dns_hijack ──▶ AtomDNS :53
 2. 若存在旧格式快照，**先把 dnsmasq 还原成干净状态**（撤销 `noresolv=1` 与 `server=127.0.0.1#5335`）。判定方式是"首行不是 `dnsmasq_port=`"，因此 1.1.0 在「原本既没有 `noresolv` 也没有 `server`」时写出的**空快照文件**同样会被处理——漏掉它的话，升级后 dnsmasq 会一直带着指向 5335 的旧上游。不做这一步的话，新版把 dnsmasq 挪到 5353 后，`.arpa` 这类查询可能形成回环；
 3. 删掉 `takeover.wanted` / `takeover.mode`。
 
-`/etc/atomdns/` 在 apk 保护路径内，升级不会覆盖你的 `config_custom.yaml`。注意两点：
+`/etc/atomdns/` 在 apk 保护路径内，升级不会覆盖你的 `config_custom.yaml`。注意几点：
 
 - 如果你的配置还是 `listen: ":5335"`，接管依然可用（nft 会把 LAN 的 53 转到 5335），但建议在 LuCI 高级设置里把端口改成 `53`，与官方默认一致、路径最短；
-- 防火墙里若还有手工加的 `dnsmasq` 上游或额外 53 规则，建议一并清理，避免与新的 include 重复。
+- `/etc/atomdns/sub_config/forward_local.yaml` 同样在保护路径内，升级后请确认其中的 `lan_dns` 上游已改为 `udp://127.0.0.1:5353`，否则 `.lan` 等内网域名会解析失败；
+- 防火墙里若还有手工加的 `dnsmasq` 上游或额外 53 规则，建议一并清理，避免与新的 include 重复；
+- 若路由器同时安装了 `umdns` 或 `avahi-daemon`（mDNS 默认占用 UDP 5353），可能与 `dnsmasq` 的 5353 端口冲突，请按需停用或调整。
 
 ## 验证
 

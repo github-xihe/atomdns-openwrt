@@ -9,7 +9,6 @@
 				"/etc/atomdns/config_custom.yaml": [ "read" ],
 				"/etc/atomdns/ui/main/ui-manifest.json": [ "read" ],
 				"/etc/atomdns/webinfo/rust_config_update_state.json": [ "read" ],
-				"/etc/rc.d/S99atomdns": [ "read" ],
 				"/etc/init.d/atomdns": [ "read" ],
 				"/proc/uptime": [ "read" ],
 				"/proc/*/status": [ "read" ],

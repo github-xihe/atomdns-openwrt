@@ -5,8 +5,8 @@
 # procd 脚本 + LuCI 页面」打成一个 apk。
 #
 # 用法（详见 README.md）：
-#   VERSION=1.1.0 ./build-bundle.sh atomdns-linux-arm64.tar.gz config_rust.zip dist
-#   cp dist/atomdns-openwrt-1.1.0-aarch64.tar.gz <sdk>/dl/
+#   VERSION=1.2.0 ./build-bundle.sh atomdns-linux-arm64.tar.gz config_rust.zip dist
+#   cp dist/atomdns-openwrt-1.2.0-aarch64.tar.gz <sdk>/dl/
 #   cp Makefile <sdk>/package/atomdns/Makefile
 #   cd <sdk> && make package/atomdns/compile V=s
 
@@ -91,8 +91,9 @@ endef
 define Package/atomdns/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
-# 从 1.1.0 及以前升级时，先清掉旧版的动态 nft 表与 relay 接管标记
+# 从 1.1.0 及以前升级时，先清掉旧版的动态 nft 表、relay 接管标记与旧开机自启软链
 /usr/bin/atomdns-dnsctl cleanup >/dev/null 2>&1
+rm -f /etc/rc.d/S99atomdns /etc/rc.d/*atomdns-recover
 /etc/init.d/atomdns enable
 /etc/init.d/atomdns restart
 # 新装的 menu.d / acl.d 需要清缓存并让 rpcd 重新加载 ACL
