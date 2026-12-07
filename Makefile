@@ -108,7 +108,7 @@ echo "atomdns: 停止服务会把 dnsmasq 还回 :53 并删除 /etc/nftables.d/2
 # 升上来的配置可能仍缺 lan_dns 组（上游 config_rust.zip 本来就没有），这里只提示。
 if grep -q 'tag: domestic' /etc/atomdns/sub_config/forward_local.yaml 2>/dev/null && ! grep -q 'tag: lan_dns' /etc/atomdns/sub_config/forward_local.yaml 2>/dev/null; then
 	echo "atomdns: 警告：现有 forward_local.yaml 缺少 lan_dns 组，.lan / .local 可能解析失败"
-	echo "atomdns: 新版默认配置已自带该组（udp://127.0.0.1:5353），手动补法见 README"
+	echo "atomdns: 新版默认配置已自带该组（udp://127.0.0.1:5353），可对照 /etc/atomdns/ 下对应的 *.apk-new 合并"
 fi
 exit 0
 endef
