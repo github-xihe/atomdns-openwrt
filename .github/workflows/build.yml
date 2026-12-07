@@ -148,11 +148,15 @@ jobs:
 
       - name: Build AtomDNS for ${{ matrix.rust }}
         shell: bash
-        env:
-          ATOMDNS_BUILD_VERSION: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           . "$HOME/.cargo/env"
+          # 程序版本（atomdns version / WebUI 的「程序版本」/ 更新检查）必须报上游
+          # 代码版本，而不是本包的发布 tag。上游 build.rs 读这里的环境变量并打
+          # 进二进制；不设则回退到 crate 版本（同样是 v0.7.1）。包版本由 apk
+          # 的 version 字段（vX.Y.Z-rN）体现，两者不要混。
+          export ATOMDNS_BUILD_VERSION="${UPSTREAM_TAG}"
+          echo "binary build version: ${ATOMDNS_BUILD_VERSION}"
           git clone --depth 1 --branch "${UPSTREAM_TAG}" \
             https://github.com/jasonxtt/atomdns.git /tmp/atomdns-src
           cd /tmp/atomdns-src
@@ -172,6 +176,17 @@ jobs:
           fi
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp "$BIN" "$GITHUB_WORKSPACE/out/atomdns"
+          # amd64 是静态链接，能在 runner 上直接跑：断言版本串确实是上游 tag，
+          # 防止哪天又把发布 tag 注入回去。arm64 交叉编译无法在 x86 runner 上
+          # 执行，只能靠上面的环境变量与上游 build.rs 的契约。
+          if [ "${{ matrix.binary }}" = "amd64" ]; then
+            GOT=$("$GITHUB_WORKSPACE/out/atomdns" version)
+            if [ "$GOT" != "${UPSTREAM_TAG}" ]; then
+              echo "::error::binary reports '$GOT', expected '${UPSTREAM_TAG}'"
+              exit 1
+            fi
+            echo "atomdns version: $GOT"
+          fi
           tar -C "$GITHUB_WORKSPACE/out" --owner=0 --group=0 --numeric-owner \
             -czf "$GITHUB_WORKSPACE/out/atomdns-linux-${{ matrix.binary }}.tar.gz" atomdns
           sha256sum "$GITHUB_WORKSPACE/out/atomdns-linux-${{ matrix.binary }}.tar.gz"
@@ -246,7 +261,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/Makefile" package/atomdns/Makefile
           make defconfig >/dev/null
           # 命令行覆盖架构后缀和该架构源包的 sha256；Makefile 里的默认值只服务本地 aarch64 构建。
-          make ATOMDNS_ARCH="${ARCH}" PKG_HASH="${BUNDLE_HASH}" \
+          make ATOMDNS_ARCH="${ARCH}" ATOMDNS_VERSION="${VERSION}" PKG_HASH="${BUNDLE_HASH}" \
             package/atomdns/compile V=s -j"$(nproc)"
           APK=$(find bin/packages -path "*/${ARCH}/*" -name 'atomdns-*.apk' | head -n1)
           [ -n "$APK" ] || { echo "::error::no apk produced for ${ARCH}"; exit 1; }

@@ -8,12 +8,14 @@
 #   VERSION=1.2.0 ./build-bundle.sh atomdns-linux-arm64.tar.gz config_rust.zip dist
 #   cp dist/atomdns-openwrt-1.2.0-aarch64.tar.gz <sdk>/dl/
 #   cp Makefile <sdk>/package/atomdns/Makefile
-#   cd <sdk> && make package/atomdns/compile V=s
+#   cd <sdk> && make ATOMDNS_VERSION=1.2.0 package/atomdns/compile V=s
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=atomdns
-PKG_VERSION:=1.2.0
+# 包版本；CI 用 ATOMDNS_VERSION=<x.y.z> 传发布 tag（必须与 build-bundle.sh 的
+# VERSION 一致，否则 CI 的 apk version 断言会失败），本地默认 1.2.0。
+PKG_VERSION:=$(if $(ATOMDNS_VERSION),$(ATOMDNS_VERSION),1.2.0)
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -21,8 +23,8 @@ PKG_MAINTAINER:=jasonxtt <https://github.com/jasonxtt/atomdns>
 
 # 目标包架构后缀，也是 apk 的 arch（x86_64 / aarch64_cortex-a53 / aarch64_generic /
 # aarch64_cortex-a72 / aarch64_cortex-a76）。CI 用
-#   make ATOMDNS_ARCH=<arch> PKG_HASH=<该源包的 sha256> package/atomdns/compile
-# 覆盖；本地默认 aarch64。
+#   make ATOMDNS_ARCH=<arch> ATOMDNS_VERSION=<x.y.z> PKG_HASH=<该源包的 sha256> package/atomdns/compile
+# 覆盖（ATOMDNS_VERSION 必须与 build-bundle.sh 的 VERSION 一致）；本地默认 aarch64。
 ATOMDNS_ARCH?=aarch64
 
 # 预编译包：由 build-bundle.sh 生成。CI 会在打包时把真实 sha256 通过 PKG_HASH 传入；
@@ -102,6 +104,12 @@ rm -rf /tmp/luci-modulecache /tmp/luci-indexcache*
 echo "atomdns: 已启动并接管 DNS（AtomDNS 直接监听 :53，dnsmasq 移到 :5353 只答内网名字）"
 echo "atomdns: WebUI http://<router>:9099/，LuCI 页面在「服务 → AtomDNS」"
 echo "atomdns: 停止服务会把 dnsmasq 还回 :53 并删除 /etc/nftables.d/20-dns-hijack.nft"
+# 升级时 /etc/atomdns/ 属 apk 保护路径，旧文件不会被新包覆盖：从 1.2.0 及更早
+# 升上来的配置可能仍缺 lan_dns 组（上游 config_rust.zip 本来就没有），这里只提示。
+if grep -q 'tag: domestic' /etc/atomdns/sub_config/forward_local.yaml 2>/dev/null && ! grep -q 'tag: lan_dns' /etc/atomdns/sub_config/forward_local.yaml 2>/dev/null; then
+	echo "atomdns: 警告：现有 forward_local.yaml 缺少 lan_dns 组，.lan / .local 可能解析失败"
+	echo "atomdns: 新版默认配置已自带该组（udp://127.0.0.1:5353），手动补法见 README"
+fi
 exit 0
 endef
 

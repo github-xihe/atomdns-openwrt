@@ -25,16 +25,30 @@ case "$ARCH" in
 esac
 NAME="atomdns-openwrt-${VERSION}-${ARCH}"
 
+# Windows（Git Bash）下 python 是原生 Windows 程序，不认 MSYS 的 /c/... 路径，
+# 需要 cygpath 转成 C:\...；Linux/CI 没有 cygpath，保持原样。
+winpath() {
+	if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+}
+
 TMP=$(mktemp -d)
+# Git Bash 的 mktemp 返回 `C:\Users\...\tmp.xxx`，GNU tar 会把开头的 `C:` 当成
+# 远程主机（Cannot connect to C:）；转成 /c/... 的 POSIX 形式后所有工具都认。
+if command -v cygpath >/dev/null 2>&1; then
+	TMP=$(cygpath -u "$TMP")
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/$NAME/config" "$TMP/$NAME/files" "$OUT_DIR"
 
-tar -xzf "$BIN_TAR" -C "$TMP/$NAME" atomdns
+# 输入文件先复制进临时目录：用户可能传 `C:/...`，而临时目录已是本地可用的路径。
+cp "$BIN_TAR" "$TMP/bin.tar.gz"
+cp "$CONF_ZIP" "$TMP/config_rust.zip"
+tar -xzf "$TMP/bin.tar.gz" -C "$TMP/$NAME" atomdns
 chmod 0755 "$TMP/$NAME/atomdns"
 
 # 配置包：README-rust.md 描述的是 Docker/Go 迁移场景，不放进设备配置目录。
-unzip -q "$CONF_ZIP" -d "$TMP/conf"
+unzip -q "$TMP/config_rust.zip" -d "$TMP/conf"
 cp -a "$TMP/conf/." "$TMP/$NAME/config/"
 rm -f "$TMP/$NAME/config/README-rust.md"
 rm -rf "$TMP/$NAME/config/cache" "$TMP/$NAME/config/gen"
@@ -70,12 +84,26 @@ if [ -z "$PY" ]; then
 	done
 fi
 [ -n "$PY" ] || { echo "错误: 需要 python3（或设置 PYTHON=/path/to/python）" >&2; exit 1; }
-# Git Bash 下 Windows Python 需要 Windows 路径；Linux/CI 没有 cygpath，保持原样。
-winpath() {
-	if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
-}
 
 "$PY" "$(winpath "$HERE/scripts/patch-config.py")" "$(winpath "$TMP/$NAME/config")"
+
+# 默认配置必须自带 lan_dns：procd 脚本把 dnsmasq 挪到 5353 之后，.lan / .local
+# 的解析全靠它。上游 config_rust.zip 不含该组与 matcher，由 patch-config.py 补；
+# 这里断言补丁真的生效，避免产出一个「新装机器解析不了内网名字」的包。
+grep -qF '  - tag: lan_dns' "$TMP/$NAME/config/sub_config/forward_local.yaml" || {
+	echo "错误: 默认配置缺少 lan_dns 组（patch-config.py 未生效）" >&2
+	exit 1
+}
+grep -qF 'udp://127.0.0.1:5353' "$TMP/$NAME/config/sub_config/forward_local.yaml" || {
+	echo "错误: lan_dns 组没有指向 dnsmasq 的 5353（patch-config.py 未生效）" >&2
+	exit 1
+}
+grep -qF '$lan_dns' "$TMP/$NAME/config/config_custom.yaml" || {
+	echo "错误: config_custom.yaml 未把内网域名指给 lan_dns（patch-config.py 未生效）" >&2
+	exit 1
+}
+echo "内网域名 -> lan_dns（dnsmasq 127.0.0.1:5353）已写入默认配置"
+
 if [ "${UPDATE_RULES:-1}" = "1" ]; then
 	"$PY" "$(winpath "$HERE/scripts/update-rules.py")" "$(winpath "$TMP/$NAME/config")" || {
 		echo "警告: 分流规则在线更新失败，继续使用随包规则" >&2
@@ -110,7 +138,23 @@ cp -a "$HERE/luci/htdocs" "$TMP/$NAME/luci/htdocs"
 cp -a "$HERE/luci/root" "$TMP/$NAME/luci/root"
 
 # 固定 mtime，保证同样的输入得到同样的包（便于核对 PKG_HASH）。
-find "$TMP/$NAME" -exec touch -h -d '2026-11-10 00:00:00 UTC' {} +
+# 用 Python 而不是 find/touch：Windows 下遍历 rule/ 几千个文件时，`-exec {} +`
+# 与 xargs 都会因环境块过大报 "environment is too large for exec()"。
+"$PY" -c '
+import datetime, os, pathlib, sys
+stamp = datetime.datetime.strptime(sys.argv[2], "%Y-%m-%d %H:%M:%S")
+stamp = stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
+root = pathlib.Path(sys.argv[1])
+for path in [root, *root.rglob("*")]:
+    try:
+        os.utime(path, (stamp, stamp), follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        # Windows 不支持跟随/不跟随符号链接的 utime，退回普通写法
+        try:
+            os.utime(path, (stamp, stamp))
+        except OSError:
+            pass
+' "$(winpath "$TMP/$NAME")" "2026-11-10 00:00:00"
 tar -C "$TMP" --sort=name --owner=0 --group=0 --numeric-owner \
 	-czf "$OUT_DIR/$NAME.tar.gz" "$NAME"
 
