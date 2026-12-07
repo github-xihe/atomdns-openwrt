@@ -5,10 +5,14 @@
 # protected_paths.d/atomdns.list 保护用户修改），WebUI 也从这里
 # 的 ui/main 提供，所以不需要额外的静态资源目录。
 #
-# 启动成功后接管 DNS（LAN :53 -> dnsmasq -> AtomDNS）；停止时自动还原
-# dnsmasq 配置并删除接管规则，避免停用后 DNS 断掉。
+# 接管模型：AtomDNS 直接监听 :53，dnsmasq 挪到 :5353 只答内网名字，
+# LAN 上任何 53 流量经 /etc/nftables.d/20-dns-hijack.nft 收回本机。
+# 启动时先让 dnsmasq 让出 53 再拉起 AtomDNS；停止时等它退出再把
+# dnsmasq 还回 53 并删除接管规则，避免停用后 DNS 断掉。
+#
+# START=95：早于代理内核（honk 等 S99），保证开机即可应答。
 
-START=99
+START=95
 STOP=10
 USE_PROCD=1
 
@@ -21,6 +25,9 @@ start_service() {
 		return 1
 	fi
 
+	# 先让 dnsmasq 离开 53（AtomDNS 要自己监听 53），否则下面 bind 失败。
+	/usr/bin/atomdns-dnsctl prepare
+
 	procd_open_instance "main"
 	procd_set_param command /usr/bin/atomdns start -d "$ATOMDNS_DIR" -c "$ATOMDNS_CONF"
 	# DNS 服务器会同时持有大量 UDP/TCP 会话，默认 1024 个 fd 偏小。
@@ -29,33 +36,24 @@ start_service() {
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance
+}
 
-	# 接管放在独立的 procd 一次性实例里：start_service 返回前主进程还没被
-	# procd 拉起来，同步调用会误判“未运行”。dnsctl apply 自己会等进程和端口，
-	# 失败时保持原 DNS 不动。
-	procd_open_instance "takeover"
-	procd_set_param command /usr/bin/atomdns-dnsctl apply
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
-
-	# 保活：每 30 秒自检 nft 接管链和 dnsmasq 上游，被 HomeProxy/fw4 重置时自动恢复。
-	# 只有 /etc/atomdns/takeover.wanted 存在（即当前处于“已接管”意图）时才动手，
-	# 用户点“取消接管”后不会自己抢回来。
-	procd_open_instance "watchdog"
-	procd_set_param command /usr/bin/atomdns-dnsctl watch 30
-	procd_set_param respawn 3600 5 5
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
+# rc.common 在 procd 收到实例之后才调用 service_started，此时进程才会真正
+# 被拉起；dnsctl apply 自己会等 pidof/端口就绪，失败时保持原 DNS 不动。
+service_started() {
+	[ -f "$ATOMDNS_DIR/$ATOMDNS_CONF" ] || return 0
+	/usr/bin/atomdns-dnsctl apply
 }
 
 stop_service() {
-	/usr/bin/atomdns-dnsctl restore >/dev/null 2>&1
+	# rc.common 在 stop_service 之后才 procd_kill，此刻 AtomDNS 还占着 53，
+	# dnsmasq 无法绑回 53，所以真正的还原放在 service_stopped 里做。
+	return 0
 }
 
-service_triggers() {
-	procd_add_reload_trigger atomdns
+service_stopped() {
+	# --stopped：等 AtomDNS 真正退出后再把 53 还给 dnsmasq
+	/usr/bin/atomdns-dnsctl restore --stopped
 }
 
 reload_service() {

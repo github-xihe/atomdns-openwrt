@@ -14,8 +14,8 @@ FLAGS=$ROOT/sub_config/flags.yaml
 UI_STATE=$ROOT/webinfo/settings.json
 
 port() {
-	# listen 的值形如 ":5335" 或 "0.0.0.0:5335"，取最后一个冒号后的端口。
-	awk -F'"' '/^[ \t]*listen:/ { v = $2; sub(/^.*:/, "", v); print v; exit }' "$CONF" 2>/dev/null
+	# listen 的值形如 ":53" / "0.0.0.0:53" / ':53' / :53，取最后一个冒号后的端口。
+	awk '/^[ \t]*listen:/ { sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]*#.*$/, ""); gsub(/["'\'' \t]/, ""); sub(/^.*:/, ""); print; exit }' "$CONF" 2>/dev/null
 }
 
 mode() {
@@ -49,7 +49,13 @@ logs() {
 	echo "@SERVICE"
 	logread 2>/dev/null | grep -i atomdns | tail -n "$n"
 	echo "@APP"
-	tail -n "$n" /tmp/mosdns.log 2>/dev/null
+	# 配置里的日志路径可能是 /tmp/atomdns.log（上游默认）或旧版的 mosdns.log
+	for f in /tmp/atomdns.log /tmp/mosdns.log; do
+		if [ -f "$f" ]; then
+			tail -n "$n" "$f"
+			break
+		fi
+	done
 }
 
 replace_block() {
@@ -104,7 +110,7 @@ case "${1:-}" in
 		case "${2:-}" in ''|*[!0-9]*) echo "bad port" >&2; exit 2 ;; esac
 		[ "$2" -ge 1 ] && [ "$2" -le 65535 ] || { echo "bad port" >&2; exit 2; }
 		set_port() {
-			# 保留原来的绑定地址（":5335" / "0.0.0.0:5335" / "[::]:5335"），只换端口。
+			# 保留原来的绑定地址（":53" / "0.0.0.0:53" / "[::]:53"），只换端口。
 			sed -i -E "s/^([ \t]*listen:[ \t]*\")([^\"]*:)?[0-9]+\"/\1\2$1\"/" "$CONF"
 		}
 		commit_file "$CONF" "$CONF.atomdns-bak" set_port "$2" || exit 1

@@ -14,7 +14,7 @@
  *   - fs.read /etc/atomdns/config_custom.yaml：DNS / API 监听端口
  *   - fs.read /etc/atomdns/ui/main/ui-manifest.json：WebUI 版本
  *   - fs.read /etc/atomdns/webinfo/rust_config_update_state.json：配置 schema
- *   - fs.stat /etc/rc.d/S99atomdns：开机自启
+ *   - fs.exec /etc/init.d/atomdns enabled：开机自启
  *   - /proc/<pid>/status、/proc/<pid>/stat、/proc/uptime：内存、线程、运行时长
  */
 
@@ -33,7 +33,6 @@ var ROOT     = '/etc/atomdns';
 var CONF     = ROOT + '/config_custom.yaml';
 var MANIFEST = ROOT + '/ui/main/ui-manifest.json';
 var STATE    = ROOT + '/webinfo/rust_config_update_state.json';
-var STARTER  = '/etc/rc.d/S99atomdns';
 
 function sh(path, args) {
 	return fs.exec(path, args || []).catch(function() {
@@ -43,10 +42,6 @@ function sh(path, args) {
 
 function rd(path) {
 	return fs.read(path).catch(function() { return ''; });
-}
-
-function exists(path) {
-	return fs.stat(path).then(function() { return true; }).catch(function() { return false; });
 }
 
 function parseConfig(text) {
@@ -117,7 +112,7 @@ function loadStatus() {
 	return Promise.all([
 		sh(BIN, [ 'version' ]),
 		callServiceList('atomdns', true).catch(function() { return {}; }),
-		exists(STARTER),
+		sh(INIT, [ 'enabled' ]),
 		rd(CONF),
 		rd(MANIFEST),
 		rd(STATE),
@@ -131,7 +126,7 @@ function loadStatus() {
 			version: (results[0].stdout || '').trim(),
 			running: false,
 			pid: null,
-			enabled: results[2],
+			enabled: results[2].code === 0,
 			cfg: parseConfig(results[3] || ''),
 			uiVersion: '',
 			schema: null,
@@ -139,16 +134,18 @@ function loadStatus() {
 			rss: null,
 			threads: null,
 			takeover: false,
-			watchdog: false,
-			mode: 'relay',
+			port: '53',
+			dnsmasqPort: '5353',
+			lanIf: 'br-lan',
 			cfgctl: {}
 		};
 
 		try {
 			var dnsctl = JSON.parse(results[7].stdout || '{}') || {};
 			status.takeover = !!dnsctl.takeover;
-			status.watchdog = !!dnsctl.watchdog;
-			status.mode = dnsctl.mode === 'direct' ? 'direct' : 'relay';
+			status.port = dnsctl.port || '53';
+			status.dnsmasqPort = dnsctl.dnsmasq_port || '5353';
+			status.lanIf = dnsctl.lan_if || 'br-lan';
 		}
 		catch (e) {}
 
@@ -462,15 +459,10 @@ return view.extend({
 				kv('DNS 接管', [
 					badge(status.takeover ? '已接管' : '未接管', status.takeover),
 					E('span', {}, status.takeover
-						? '　LAN :53 → dnsmasq → AtomDNS'
+						? '　LAN(' + status.lanIf + ') :53 → AtomDNS :' + status.port
 						: '　LAN 仍走原 DNS（HomeProxy/上游）'),
 					status.takeover
-						? E('span', {}, '　保活：' + (status.watchdog ? '运行中（30s 自检）' : '未运行'))
-						: '',
-					status.takeover
-						? E('span', {}, '　记录：' + (status.mode === 'direct'
-							? '直连（真实客户端）'
-							: '中继 dnsmasq（127.0.0.1）'))
+						? E('span', {}, '　dnsmasq :' + status.dnsmasqPort + '（只答内网名字）')
 						: ''
 				]),
 				kv('运行时长', fmtUptime(status.uptime)),
@@ -544,58 +536,19 @@ return view.extend({
 
 			var advanced = E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '高级设置'),
-				E('p', {}, '保存后会重启 AtomDNS 并重新接管；取消接管会立刻恢复原 dnsmasq 设置，' +
+				E('p', {}, '保存后会重启 AtomDNS 并重新接管。接管随服务启停自动完成：' +
+					'启动时把 dnsmasq 挪到 5353 并安装 nft 规则，停止时反向还原，' +
 					'HomeProxy/sing-box 的代理链路不受影响。'),
 				field('DNS 接管', [
 					badge(status.takeover ? '已接管' : '未接管', status.takeover), ' ',
-					ctlButton('立即接管', 'apply', 'cbi-button-apply', context, refresh), ' ',
-					ctlButton('取消接管', 'restore', 'cbi-button-reset', context, refresh)
+					ctlButton('重新接管', 'apply', 'cbi-button-apply', context, refresh)
 				]),
-				field('DNS 监听端口', E('input', {
+				field('AtomDNS 监听端口', E('input', {
 					'type': 'text',
 					'id': 'atomdns-adv-port',
 					'class': 'cbi-input-text',
 					'value': String(status.cfgctl.port || '')
 				})),
-				field('客户端记录', [
-					E('select', {
-						'id': 'atomdns-adv-client',
-						'class': 'cbi-input-select'
-					}, [
-						E('option', {
-							'value': 'relay',
-							'selected': status.mode === 'relay' ? 'selected' : null
-						}, '中继 dnsmasq（本地名字可用，客户端显示 127.0.0.1）'),
-						E('option', {
-							'value': 'direct',
-							'selected': status.mode === 'direct' ? 'selected' : null
-						}, '直连 AtomDNS（真实客户端，.lan 需 hosts）')
-					]),
-					' ',
-					E('button', {
-						'class': 'btn cbi-button cbi-button-apply',
-						'click': ui.createHandlerFn(context, function() {
-							var value = (document.getElementById('atomdns-adv-client') || {}).value;
-
-							return sh(DNSCTL, [ 'set-mode', value ]).then(function(result) {
-								if (result.code !== 0)
-									throw new Error((result.stderr || result.stdout || '切换失败').trim());
-
-								ui.addTimeLimitedNotification(null, E('p', {},
-									value === 'direct' ? '已切换为直连模式（真实客户端）'
-										: '已切换为中继模式（dnsmasq）'), 3000, 'info');
-
-								return refresh();
-							}).catch(function(err) {
-								ui.addNotification(null, E('p', {}, '切换失败：' + err.message), 'error');
-							});
-						})
-					}, '应用'),
-					E('p', { 'style': 'margin-top:6px;color:#666' },
-						'直连：LAN 的 53 直接交给 AtomDNS，审计/查询日志显示真实客户端 IP，' +
-						'但 dnsmasq 的本地 DHCP 名字（.lan）不再参与解析，需要就加到 hosts。' +
-						'中继：保留本地名字，客户端统一显示为 127.0.0.1。')
-				]),
 				field('运行模式', E('select', {
 					'id': 'atomdns-adv-mode',
 					'class': 'cbi-input-select'
@@ -638,8 +591,9 @@ return view.extend({
 
 			var hint = E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '说明'),
-				E('p', {}, '服务启动后自动接管：LAN 的 :53 先交给 dnsmasq（本地 DHCP 名字仍可解析），' +
-					'dnsmasq 再转发给 AtomDNS。停止服务或点“取消接管”会还原 dnsmasq 配置并删除接管规则。'),
+				E('p', {}, '服务启动后自动接管：AtomDNS 直接监听 :53，dnsmasq 被挪到 127.0.0.1:5353 ' +
+					'只负责 DHCP 名字；LAN 上任何发往 53 的请求（包括硬编码 8.8.8.8 的设备）由 ' +
+					'/etc/nftables.d/20-dns-hijack.nft 收回本机。停止服务会把 dnsmasq 还回 :53 并删除该规则。'),
 				E('p', {}, '与 HomeProxy 搭配时保持 RealIP 模式：国外域名由 AtomDNS 返回真实 IP，' +
 					'实际流量仍由 sing-box 的 TUN/分流规则代理。FakeIP 模式需要本机提供 FakeIP 上游。'),
 				E('p', {}, 'WebUI 与 API 目前没有认证，9099 端口只应暴露在内网。')

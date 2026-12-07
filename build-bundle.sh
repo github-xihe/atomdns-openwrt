@@ -11,8 +11,8 @@ BIN_TAR=${1:?需要预编译的 atomdns 二进制 tar.gz（amd64 或 arm64）}
 CONF_ZIP=${2:?需要 config_rust.zip}
 OUT_DIR=${3:-dist}
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# 包/发布版本号；CI 传 VERSION=<x.y.z>，本地默认 1.1.0
-VERSION=${VERSION:-1.1.0}
+# 包/发布版本号；CI 传 VERSION=<x.y.z>，本地默认 1.2.0
+VERSION=${VERSION:-1.2.0}
 case "$VERSION" in
 	[0-9]*.[0-9]*.[0-9]*) ;;
 	*) echo "VERSION 必须是 x.y.z（当前 '$VERSION'）" >&2; exit 1 ;;
@@ -42,13 +42,14 @@ mkdir -p "$TMP/$NAME/config/cache" "$TMP/$NAME/config/gen"
 : > "$TMP/$NAME/config/cache/.gitkeep"
 : > "$TMP/$NAME/config/gen/.gitkeep"
 
-# 53 被 dnsmasq 占用，默认改到 5335；用户可在 WebUI「上游设置」里改回。
-sed -i 's/listen: ":53"/listen: ":5335"/g' "$TMP/$NAME/config/config_custom.yaml"
-if grep -q 'listen: ":53"' "$TMP/$NAME/config/config_custom.yaml"; then
-	echo "错误: 仍有 :53 监听未替换" >&2
-	exit 1
+# AtomDNS 直接监听 53（上游官方配置本来就是 :53）；dnsmasq 由 procd 脚本在启动时
+# 挪到 5353 只答内网名字，LAN 的 53 由静态 fw4 include 收回本机。这里只做断言，
+# 防止上游配置哪天改了默认端口而包里没人发现。
+if ! grep -q 'listen: ":53"' "$TMP/$NAME/config/config_custom.yaml"; then
+	echo "警告: 配置里没有 listen: \":53\"，请确认上游配置包的默认端口" >&2
+else
+	grep -n 'listen: ":53"' "$TMP/$NAME/config/config_custom.yaml"
 fi
-grep -n 'listen: ":5335"' "$TMP/$NAME/config/config_custom.yaml"
 
 # 默认运行模式改为 realip：上游默认是 fakeip，但 FakeIP 需要本机 6666/1053 的
 # FakeIP 上游；OpenWrt 上通常搭配 HomeProxy/sing-box（真实 IP），用 fakeip
@@ -83,7 +84,7 @@ else
 	echo "跳过分流规则在线更新（UPDATE_RULES=0）"
 fi
 
-# 发布版本号写进 WebUI 清单（主界面 + 可选毛玻璃 /lg/ 界面），避免发布 v1.1.0 时界面仍显示上游版本。
+# 发布版本号写进 WebUI 清单（主界面 + 可选毛玻璃 /lg/ 界面），避免发布新版本时界面仍显示上游版本。
 for MANIFEST in \
 	"$TMP/$NAME/config/ui/main/ui-manifest.json" \
 	"$TMP/$NAME/config/ui/lg/ui-manifest.json" \
@@ -99,7 +100,6 @@ done
 
 cp -a "$HERE/files/." "$TMP/$NAME/files/"
 chmod 0755 "$TMP/$NAME/files/atomdns.init" \
-	"$TMP/$NAME/files/atomdns-recover.init" \
 	"$TMP/$NAME/files/atomdns-dnsctl" \
 	"$TMP/$NAME/files/atomdns-configctl"
 chmod 0644 "$TMP/$NAME/files/protected_paths.list"

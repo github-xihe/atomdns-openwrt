@@ -4,16 +4,21 @@
 Idempotent. Used by build-bundle.sh so CI and local builds ship the same defaults:
 
 1. domestic upstream group gets Tencent DoH + DoT (119.29.29.29) and concurrent=4;
-2. the extra direct-DoH domains from config-extra/whitelist.txt are appended to
+2. the `lan_dns` upstream points at dnsmasq on 127.0.0.1:5353 (the procd script moves
+   dnsmasq there, so LAN names keep resolving while AtomDNS owns :53);
+3. the extra direct-DoH domains from config-extra/whitelist.txt are appended to
    rule/whitelist.txt (whitelist -> direct, domestic DNS group).
 """
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 EXTRA_WHITELIST = HERE.parent / "config-extra" / "whitelist.txt"
+
+DNSMASQ_LAN = "udp://127.0.0.1:5353"
 
 TENCENT = [
     ("腾讯DOH", "https://doh.pub/dns-query", "119.29.29.29"),
@@ -59,6 +64,27 @@ def patch_domestic(config: pathlib.Path) -> list[str]:
     return notes
 
 
+def patch_lan_dns(config: pathlib.Path) -> list[str]:
+    """Point the LAN-name upstream at dnsmasq's takeover port (127.0.0.1:5353)."""
+    path = config / "sub_config" / "forward_local.yaml"
+    text = path.read_text(encoding="utf-8")
+    start = text.find("  - tag: lan_dns")
+    if start < 0:
+        raise SystemExit(f"{path}: 找不到 lan_dns 组")
+    end = text.find("\n  - tag:", start + 1)
+    if end < 0:
+        end = len(text)
+    block = text[start:end]
+    if DNSMASQ_LAN in block:
+        return []
+    fixed, count = re.subn(r'addr:\s*"udp://[^"]+"',
+                           f'addr: "{DNSMASQ_LAN}"', block, count=1)
+    if count != 1:
+        raise SystemExit(f"{path}: lan_dns 组里找不到 udp:// 的 addr 行")
+    path.write_text(text[:start] + fixed + text[end:], encoding="utf-8")
+    return [f"lan_dns -> {DNSMASQ_LAN}"]
+
+
 def patch_whitelist(config: pathlib.Path) -> list[str]:
     target = config / "rule" / "whitelist.txt"
     text = target.read_text(encoding="utf-8") if target.exists() else ""
@@ -86,6 +112,7 @@ def main() -> int:
         return 2
 
     notes = patch_domestic(config)
+    notes += patch_lan_dns(config)
     added = patch_whitelist(config)
 
     for note in notes:

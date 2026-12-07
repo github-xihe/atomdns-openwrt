@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#ffffff">
   <meta name="color-scheme" content="light">
   <title>AtomDNS for OpenWrt | 纯 Rust 高性能 DNS 分流与接管套件</title>
-  <meta name="description" content="把 AtomDNS (MosDNS Rust 重构版) 打包成单个 OpenWrt APK：自带 LuCI 控制台、DNS 自动接管/毫秒恢复、30s 保活守卫，与 HomeProxy / sing-box 和谐共存。">
+  <meta name="description" content="把 AtomDNS (MosDNS Rust 重构版) 打包成单个 OpenWrt APK：自带 LuCI 控制台、DNS 自动接管/毫秒恢复、一键还原，与 HomeProxy / sing-box 和谐共存。">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='3'/><path d='M12 2v3M12 19v3M2 12h3M19 12h3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12'/></svg>">
   
   <!-- Tailwind CSS: pre-compiled at build time (no runtime CDN, no FOUC) -->
@@ -194,8 +194,8 @@
 
   <!-- 顶部轻盈通知条 -->
   <div class="bg-gradient-to-r from-blue-50 via-indigo-50 to-sky-50 border-b border-blue-100/80 text-blue-900 text-xs py-2 px-4 text-center font-medium">
-    <span>✨ AtomDNS for OpenWrt <strong class="text-brand-700 font-semibold">v1.1.0</strong> 正式发布<span class="ann-extra"> · 单包 APK · 内置 LuCI 控制台 · 抢先级 DNS 接管与保活</span></span>
-    <a href="https://github.com/github-xihe/atomdns-openwrt/releases/tag/v1.1.0" target="_blank" class="underline ml-2 text-brand-600 hover:text-brand-800 font-semibold inline-flex items-center gap-0.5">
+    <span>✨ AtomDNS for OpenWrt <strong class="text-brand-700 font-semibold">v1.2.0</strong> 正式发布<span class="ann-extra"> · 单包 APK · 内置 LuCI 控制台 · 抢先级 DNS 接管</span></span>
+    <a href="https://github.com/github-xihe/atomdns-openwrt/releases/tag/v1.2.0" target="_blank" class="underline ml-2 text-brand-600 hover:text-brand-800 font-semibold inline-flex items-center gap-0.5">
       查看 Release 资产
       <svg class="w-3 h-3 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
     </a>
@@ -267,7 +267,7 @@
 
       <!-- 副标题 -->
       <p class="hero-sub mt-6 text-lg sm:text-xl text-slate-600 mx-auto leading-relaxed">
-        基于 <a href="https://github.com/jasonxtt/atomdns" target="_blank" class="font-medium text-brand-600 hover:underline">AtomDNS</a>（纯 Rust 版 MosDNS），封装为单包 APK。自带精美 LuCI 控制台、智能优先级 Nat 抢占与 30s 自愈守卫，与 HomeProxy / sing-box 和谐共存，永无断网风险。
+        基于 <a href="https://github.com/jasonxtt/atomdns" target="_blank" class="font-medium text-brand-600 hover:underline">AtomDNS</a>（纯 Rust 版 MosDNS），封装为单包 APK。自带精美 LuCI 控制台、智能优先级 Nat 抢占与一键还原，与 HomeProxy / sing-box 和谐共存，永无断网风险。
       </p>
 
       <!-- 快速安装命令展示框 -->
@@ -275,7 +275,7 @@
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-2 flex items-center justify-between text-left">
           <div class="flex items-center gap-2.5 px-2 overflow-x-auto text-xs font-mono text-slate-800">
             <span class="text-slate-400 select-none">#</span>
-            <span id="quick-cmd" class="whitespace-nowrap">apk add --allow-untrusted /tmp/atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</span>
+            <span id="quick-cmd" class="whitespace-nowrap">apk add --allow-untrusted /tmp/atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</span>
           </div>
           <button onclick="copyToClipboard('quick-cmd', this)" class="shrink-0 flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors">
             <svg class="w-3.5 h-3.5 copy-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -288,7 +288,7 @@
       <div class="mt-8 flex flex-wrap items-center justify-center gap-4">
         <a href="#downloads" class="inline-flex items-center gap-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 shadow-md shadow-brand-500/25 rounded-xl px-6 py-3 transition-all hover:scale-[1.02]">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-          <span>立即下载 v1.1.0 (APK)</span>
+          <span>立即下载 v1.2.0 (APK)</span>
         </a>
         <a href="#architecture" class="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200/90 shadow-sm rounded-xl px-6 py-3 transition-all hover:scale-[1.02]">
           <svg class="w-4 h-4 text-brand-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
@@ -322,7 +322,7 @@
           <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
           </div>
-          <div class="text-2xl font-bold text-slate-900 tracking-tight">-10 抢先接管</div>
+          <div class="text-2xl font-bold text-slate-900 tracking-tight">-5 抢先接管</div>
           <div class="text-xs text-slate-500 mt-1">超越 HomeProxy 与 fw4 优先级，无缝夺回 DNS 控制权</div>
         </div>
 
@@ -330,8 +330,8 @@
           <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
           </div>
-          <div class="text-2xl font-bold text-slate-900 tracking-tight">30s 守卫自愈</div>
-          <div class="text-xs text-slate-500 mt-1">后台 watchdog 巡检，防火墙重载被洗规则时毫秒修回</div>
+          <div class="text-2xl font-bold text-slate-900 tracking-tight">静态 nft 常驻</div>
+          <div class="text-xs text-slate-500 mt-1">写进 /etc/nftables.d，fw4 reload 后依然生效</div>
         </div>
       </div>
     </div>
@@ -375,10 +375,10 @@
               <tr class="bg-blue-50/40">
                 <td data-label="执行链 / 来源" class="py-3.5 px-4 sm:px-6 font-semibold text-brand-700 font-sans flex items-center gap-2">
                   <span class="w-2 h-2 rounded-full bg-brand-600"></span>
-                  table inet atomdns (本套件)
+                  inet fw4 › dns_hijack（本套件）
                 </td>
-                <td data-label="Priority 优先级" class="py-3.5 px-4 text-brand-700 font-bold">dstnat - 10</td>
-                <td data-label="捕获行为" class="py-3.5 px-4 font-sans text-xs text-slate-800">iifname br-lan 53 重定向到指定端口</td>
+                <td data-label="Priority 优先级" class="py-3.5 px-4 text-brand-700 font-bold">dstnat - 5</td>
+                <td data-label="捕获行为" class="py-3.5 px-4 font-sans text-xs text-slate-800">iifname br-lan 53 重定向回本机 :53</td>
                 <td data-label="命中状态" class="py-3.5 px-4 sm:px-6 font-sans"><span class="px-2 py-0.5 rounded bg-brand-100 text-brand-700 text-xs font-semibold">率先命中 ⭐</span></td>
               </tr>
               <tr class="text-slate-500">
@@ -404,38 +404,29 @@
         </div>
       </div>
 
-      <!-- 动态交互：Relay 模式 vs Direct 模式网络拓扑图 -->
+      <!-- 接管链路：AtomDNS 直接监听 53 -->
       <div class="mt-14 max-w-4xl mx-auto">
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100">
-            <div>
-              <h3 class="text-lg font-bold text-slate-900">接管流量流向与模式切换</h3>
-              <p class="text-xs text-slate-500 mt-1">在 LuCI 高级设置中可一键切换，立即生效并持久化</p>
-            </div>
-            <!-- 模式切换 Tabs -->
-            <div class="inline-flex p-1 bg-slate-100 rounded-xl text-xs font-semibold">
-              <button id="btn-mode-relay" onclick="switchMode('relay')" class="px-4 py-2 rounded-lg bg-white text-brand-700 shadow-sm transition-all">
-                Relay 模式 (默认推荐)
-              </button>
-              <button id="btn-mode-direct" onclick="switchMode('direct')" class="px-4 py-2 rounded-lg text-slate-600 hover:text-slate-900 transition-all">
-                Direct 直连模式 (审计真实IP)
-              </button>
-            </div>
+          <div class="pb-6 border-b border-slate-100">
+            <h3 class="text-lg font-bold text-slate-900">接管流量流向（AtomDNS 直接监听 53）</h3>
+            <p class="text-xs text-slate-500 mt-1">启动服务即接管、停止服务即还原，没有“中继/直连”模式切换</p>
           </div>
 
-          <!-- 模式 1: Relay 视图 -->
-          <div id="view-mode-relay" class="pt-6">
+          <div class="pt-6">
             <div class="p-4 bg-blue-50/50 rounded-xl border border-blue-100 mb-6 flex items-start gap-3">
               <svg class="w-5 h-5 text-brand-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
               <div class="text-xs text-slate-700 leading-relaxed">
-                <strong class="text-brand-900 font-semibold">Relay 模式特点：</strong>
-                LAN 客户端发送到 53 的 DNS 请求经由 dnsmasq 转发到 AtomDNS 5335。<br>
-                <span class="text-emerald-700 font-semibold">优势：</span>完美保留路由器本地 DHCP 名字（如 <code class="bg-white px-1 py-0.5 rounded border border-blue-200">my-nas.lan</code>）解析。<br>
-                <span class="text-slate-500">审计日志：</span>客户端身份统一显示为 <code class="bg-white px-1 py-0.5 rounded border border-blue-200">127.0.0.1</code>。
+                <strong class="text-brand-900 font-semibold">接管方式：</strong>
+                AtomDNS 自己监听 <code class="bg-white px-1 py-0.5 rounded border border-blue-200">:53</code>，
+                dnsmasq 被挪到 <code class="bg-white px-1 py-0.5 rounded border border-blue-200">127.0.0.1:5353</code> 只负责 DHCP 名字；
+                LAN 上任何发往 53 的请求（包括硬编码 8.8.8.8 的设备）由
+                <code class="bg-white px-1 py-0.5 rounded border border-blue-200">/etc/nftables.d/20-dns-hijack.nft</code>
+                （dstnat - 5）收回本机。<br>
+                <span class="text-emerald-700 font-semibold">优势：</span>审计日志显示真实客户端 IP，
+                <code class="bg-white px-1 py-0.5 rounded border border-blue-200">.lan</code> 仍由 AtomDNS 的 lan_dns 转问 dnsmasq 解析。
               </div>
             </div>
 
-            <!-- 拓扑示意卡片流 -->
             <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-center text-xs">
               <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-center items-center">
                 <span class="text-slate-400 font-mono text-[10px]">Step 1</span>
@@ -444,12 +435,12 @@
               </div>
               <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-center items-center">
                 <span class="text-slate-400 font-mono text-[10px]">Step 2</span>
-                <span class="font-bold text-slate-800 text-sm mt-1">dnsmasq :53</span>
-                <span class="text-emerald-600 font-semibold mt-1">解析 .lan 本地主机</span>
+                <span class="font-bold text-slate-800 text-sm mt-1">nft dns_hijack</span>
+                <span class="text-slate-600 mt-1 font-mono">dstnat - 5 → :53</span>
               </div>
               <div class="p-4 rounded-xl bg-blue-50/70 border border-brand-200 flex flex-col justify-center items-center">
                 <span class="text-brand-500 font-mono text-[10px]">Step 3</span>
-                <span class="font-bold text-brand-900 text-sm mt-1">AtomDNS :5335</span>
+                <span class="font-bold text-brand-900 text-sm mt-1">AtomDNS :53</span>
                 <span class="text-brand-600 font-semibold mt-1">SRS 规则库智能分流</span>
               </div>
               <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-center items-center">
@@ -459,40 +450,9 @@
               </div>
             </div>
           </div>
-
-          <!-- 模式 2: Direct 视图 -->
-          <div id="view-mode-direct" class="pt-6 hidden">
-            <div class="p-4 bg-amber-50/50 rounded-xl border border-amber-100 mb-6 flex items-start gap-3">
-              <svg class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-              <div class="text-xs text-slate-700 leading-relaxed">
-                <strong class="text-amber-900 font-semibold">Direct 直连模式特点：</strong>
-                LAN 客户端对 53 的请求直接由 nat 链重定向到 AtomDNS 5335，完全绕过 dnsmasq。<br>
-                <span class="text-emerald-700 font-semibold">优势：</span>AtomDNS 控制台与审计日志中可精准记录每台终端真实的内网 IP (如 <code class="bg-white px-1 py-0.5 rounded border border-amber-200">192.168.1.108</code>)。<br>
-                <span class="text-amber-700">注意：</span>将无法通过 dnsmasq 自动解析 DHCP <code class="bg-white px-1 py-0.5 rounded border border-amber-200">.lan</code> 域名（可按需写入 hosts）。
-              </div>
-            </div>
-
-            <!-- 拓扑示意卡片流 -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-center text-xs">
-              <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-center items-center">
-                <span class="text-slate-400 font-mono text-[10px]">Step 1</span>
-                <span class="font-bold text-slate-800 text-sm mt-1">LAN 终端设备</span>
-                <span class="text-slate-500 mt-1 font-mono">192.168.1.X:53</span>
-              </div>
-              <div class="p-4 rounded-xl bg-brand-50/80 border border-brand-300 flex flex-col justify-center items-center">
-                <span class="text-brand-500 font-mono text-[10px]">Step 2 (直接命中)</span>
-                <span class="font-bold text-brand-900 text-sm mt-1">AtomDNS :5335</span>
-                <span class="text-brand-600 font-semibold mt-1">记录真实客户端 IP 审计</span>
-              </div>
-              <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-center items-center">
-                <span class="text-slate-400 font-mono text-[10px]">Step 3</span>
-                <span class="font-bold text-slate-800 text-sm mt-1">分流器出口</span>
-                <span class="text-slate-600 mt-1">国内腾讯/阿里 DoH · 国外 sing-box</span>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
+
     </div>
   </section>
 
@@ -521,7 +481,7 @@
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
           </div>
           <h3 class="text-base font-bold text-slate-900">🔀 DNS 自动接管</h3>
-          <p class="text-xs text-slate-600 mt-2 leading-relaxed">启动服务即可把 LAN 的 :53 端口流量交给 dnsmasq 处理，再转发到 AtomDNS :5335，并无缝注入抢占规则。</p>
+          <p class="text-xs text-slate-600 mt-2 leading-relaxed">启动服务即让 AtomDNS 监听 :53、dnsmasq 退到 :5353 只答内网名字，并用静态 nft 规则把 LAN 的 53 收回本机。</p>
         </div>
 
         <!-- 3. 可逆恢复 -->
@@ -539,7 +499,7 @@
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
           </div>
           <h3 class="text-base font-bold text-slate-900">🛡 失败安全保护</h3>
-          <p class="text-xs text-slate-600 mt-2 leading-relaxed">原子化状态检查：若 AtomDNS 进程异常未能监听端口，接管脚本绝不会修改 dnsmasq，避免把全网 DNS 指向死端口。</p>
+          <p class="text-xs text-slate-600 mt-2 leading-relaxed">AtomDNS 若在限定时间内没进程或没监听 53，接管脚本立即回滚：不写 nft 规则、把 dnsmasq 还回 53，LAN 的 DNS 绝不会指向死端口。</p>
         </div>
 
         <!-- 5. LuCI 控制台 -->
@@ -574,17 +534,17 @@
           <div class="w-10 h-10 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center mb-4">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
           </div>
-          <h3 class="text-base font-bold text-slate-900">🔁 开机回滚守卫</h3>
-          <p class="text-xs text-slate-600 mt-2 leading-relaxed">即使关闭了自启后重启路由器，专属 recover 启动脚本仍会在引导阶段自动还原 dnsmasq 默认配置，绝不留暗坑。</p>
+          <h3 class="text-base font-bold text-slate-900">↩️ 可逆还原</h3>
+          <p class="text-xs text-slate-600 mt-2 leading-relaxed">停止服务时先等 AtomDNS 退出，再把 dnsmasq 还回 :53、删除接管规则并还原 DHCP 选项，不留暗坑。</p>
         </div>
 
-        <!-- 9. 30秒接管保活 -->
+        <!-- 9. 直接监听 53 -->
         <div class="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-sm card-hover">
           <div class="w-10 h-10 rounded-xl bg-blue-50 text-brand-600 flex items-center justify-center mb-4">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           </div>
-          <h3 class="text-base font-bold text-slate-900">🛡 30秒接管保活自愈</h3>
-          <p class="text-xs text-slate-600 mt-2 leading-relaxed">procd 常驻 watchdog 实例每 30 秒自检。当 HomeProxy、fw4 重启或手动改动冲刷了 nft 链，自动修回接管规则。</p>
+          <h3 class="text-base font-bold text-slate-900">🧭 直接监听 53</h3>
+          <p class="text-xs text-slate-600 mt-2 leading-relaxed">AtomDNS 自己监听 53，dnsmasq 退到 5353 只答 DHCP 名字：审计记录真实客户端 IP，<code class="font-mono text-xs">.lan</code> 依然能解析。</p>
         </div>
 
         <!-- 10. 客户端真实记录 -->
@@ -592,8 +552,8 @@
           <div class="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center mb-4">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
           </div>
-          <h3 class="text-base font-bold text-slate-900">🧑‍💻 真实客户端模式</h3>
-          <p class="text-xs text-slate-600 mt-2 leading-relaxed">在 LuCI 高级设置中可随心切换 <code class="font-mono text-xs">relay</code> 与 <code class="font-mono text-xs">direct</code> 模式，满足局域网名字解析与终端精准审计两种诉求。</p>
+          <h3 class="text-base font-bold text-slate-900">🛡 硬编码 DNS 兜底</h3>
+          <p class="text-xs text-slate-600 mt-2 leading-relaxed">br-lan 上任何发往 53 的请求都会被 nft 收回本机，写死 8.8.8.8 的电视盒子、IoT 设备也跑不掉分流与防污染。</p>
         </div>
 
         <!-- 11. CI 规则注入 -->
@@ -687,13 +647,13 @@
             </div>
             <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
               <div class="text-[11px] text-slate-500">DNS 监听端口</div>
-              <div class="text-base font-bold font-mono text-slate-900 mt-0.5">5335</div>
+              <div class="text-base font-bold font-mono text-slate-900 mt-0.5">53</div>
             </div>
             <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
-              <div class="text-[11px] text-slate-500">保活巡检守卫</div>
+              <div class="text-[11px] text-slate-500">dnsmasq 端口</div>
               <div class="text-base font-bold text-emerald-600 mt-0.5 flex items-center gap-1">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                30s 正常
+                127.0.0.1:5353
               </div>
             </div>
           </div>
@@ -709,7 +669,7 @@
               <div class="py-3 flex items-center justify-between">
                 <div>
                   <div class="font-bold text-slate-800 text-sm">LAN DNS 接管 (nat -10)</div>
-                  <div class="text-slate-500 mt-0.5">自动重定向 LAN :53，并修改 dnsmasq 默认转发至 AtomDNS 5335</div>
+                  <div class="text-slate-500 mt-0.5">自动重定向 LAN :53，并修改 dnsmasq 默认转发至 AtomDNS 53</div>
                 </div>
                 <button onclick="toggleTakeover()" id="switch-takeover" class="w-11 h-6 bg-brand-600 rounded-full transition-colors relative flex items-center p-0.5">
                   <div id="switch-takeover-thumb" class="w-5 h-5 bg-white rounded-full shadow-md transform translate-x-5 transition-transform"></div>
@@ -754,7 +714,7 @@
               </div>
             </div>
             <div class="p-4 space-y-1.5 max-h-48 overflow-y-auto text-[11px] leading-relaxed">
-              <div class="text-slate-400">[保活] 每 30s 自检：inet atomdns 接管链完整，dnsmasq 上游正常 (127.0.0.1#5335)</div>
+              <div class="text-slate-400">[接管] AtomDNS 监听 :53，dnsmasq 在 127.0.0.1:5353，nft 链 dns_hijack 就绪</div>
               <div><span class="text-emerald-400 font-semibold">[国内直连]</span> query: <span class="text-white">api.weixin.qq.com</span> A (阿里 DoH 223.5.5.5 - 耗时 7ms)</div>
               <div><span class="text-sky-400 font-semibold">[代理分流]</span> query: <span class="text-white">github.com</span> A (sing-box TUN Google DoH - 耗时 32ms)</div>
               <div><span class="text-amber-400 font-semibold">[缓存命中]</span> query: <span class="text-white">www.taobao.com</span> A (TTL 285s - 耗时 0.2ms)</div>
@@ -782,9 +742,9 @@
             <span class="w-7 h-7 rounded-full bg-brand-600 text-white font-bold text-xs flex items-center justify-center">1</span>
             <h3 class="text-base font-bold text-slate-900">下载并传输 APK 安装包到路由器</h3>
           </div>
-          <p class="text-xs text-slate-600 mb-3">从 Release 页面下载最新的 <code class="font-mono bg-slate-100 px-1 py-0.5 rounded text-slate-800">atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</code>，通过 scp 上传至软路由 <code class="font-mono bg-slate-100 px-1 py-0.5 rounded text-slate-800">/tmp/</code>：</p>
+          <p class="text-xs text-slate-600 mb-3">从 Release 页面下载最新的 <code class="font-mono bg-slate-100 px-1 py-0.5 rounded text-slate-800">atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</code>，通过 scp 上传至软路由 <code class="font-mono bg-slate-100 px-1 py-0.5 rounded text-slate-800">/tmp/</code>：</p>
           <div class="code-block bg-slate-900 rounded-xl p-3.5 relative group">
-            <pre class="text-xs font-mono text-slate-100 overflow-x-auto"><code id="code-step1">scp atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk root@192.168.1.1:/tmp/</code></pre>
+            <pre class="text-xs font-mono text-slate-100 overflow-x-auto"><code id="code-step1">scp atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk root@192.168.1.1:/tmp/</code></pre>
             <button onclick="copyToClipboard('code-step1', this)" class="copy-chip absolute top-2.5 right-2.5 text-xs text-slate-400 hover:text-white bg-slate-800 px-2 py-1 rounded transition-colors">复制</button>
           </div>
         </div>
@@ -798,12 +758,12 @@
           <p class="text-xs text-slate-600 mb-3">SSH 登录路由器，使用 apk-tools 执行安装（自建包带 <code class="font-mono bg-slate-100 px-1 py-0.5 rounded text-slate-800">--allow-untrusted</code>）：</p>
           <div class="code-block bg-slate-900 rounded-xl p-3.5 relative group">
             <pre class="text-xs font-mono text-slate-100 overflow-x-auto"><code id="code-step2">ssh root@192.168.1.1
-apk add --allow-untrusted /tmp/atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</code></pre>
+apk add --allow-untrusted /tmp/atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</code></pre>
             <button onclick="copyToClipboard('code-step2', this)" class="copy-chip absolute top-2.5 right-2.5 text-xs text-slate-400 hover:text-white bg-slate-800 px-2 py-1 rounded transition-colors">复制</button>
           </div>
           <div class="mt-4 p-3.5 bg-blue-50/60 rounded-xl border border-blue-100 text-xs text-slate-700 leading-relaxed">
             <span class="font-semibold text-brand-900">✨ 安装后服务端口：</span>
-            DNS 监听 <code class="font-mono bg-white px-1 py-0.5 rounded border border-blue-200">127.0.0.1:5335</code> · 
+            DNS 监听 <code class="font-mono bg-white px-1 py-0.5 rounded border border-blue-200">127.0.0.1:53</code> · 
             独立 WebUI <code class="font-mono bg-white px-1 py-0.5 rounded border border-blue-200">http://&lt;router&gt;:9099/</code> · 
             LuCI 菜单在 <strong class="text-brand-900">「服务 → AtomDNS」</strong>
           </div>
@@ -819,7 +779,7 @@ apk add --allow-untrusted /tmp/atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12
           <div class="code-block bg-slate-900 rounded-xl p-3.5 relative group">
             <pre class="text-xs font-mono text-slate-100 overflow-x-auto"><code id="code-step3">uci set dhcp.@dnsmasq[0].noresolv='1'
 uci -q delete dhcp.@dnsmasq[0].server
-uci add_list dhcp.@dnsmasq[0].server='127.0.0.1#5335'
+uci add_list dhcp.@dnsmasq[0].server='127.0.0.1#53'
 uci commit dhcp
 /etc/init.d/dnsmasq restart</code></pre>
             <button onclick="copyToClipboard('code-step3', this)" class="copy-chip absolute top-2.5 right-2.5 text-xs text-slate-400 hover:text-white bg-slate-800 px-2 py-1 rounded transition-colors">复制</button>
@@ -833,7 +793,7 @@ uci commit dhcp
             <span>与 HomeProxy / sing-box 协同共存注意事项</span>
           </div>
           <ul class="text-xs text-slate-600 space-y-2 list-disc list-inside leading-relaxed">
-            <li><strong>避免回环：</strong>代理客户端（HomeProxy/sing-box）自身的内部 bootstrap DNS <strong>切勿</strong>指向 AtomDNS 5335，请保持它自用的 bootstrap/DoH 上游。</li>
+            <li><strong>避免回环：</strong>代理客户端（HomeProxy/sing-box）自身的内部 bootstrap DNS <strong>切勿</strong>指向 AtomDNS 53，请保持它自用的 bootstrap/DoH 上游。</li>
             <li><strong>SOCKS 地址规范：</strong>AtomDNS 国外组填写的 SOCKS5 代理只接受 <code class="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">IP:端口</code>（如 <code class="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">127.0.0.1:5330</code>），不接受域名。</li>
             <li><strong>自愈防护：</strong>当保存并应用 HomeProxy 导致防火墙规则被重刷时，AtomDNS 的 30 秒后台巡检守卫会自动修回，您无需手动干预。</li>
           </ul>
@@ -855,7 +815,7 @@ uci commit dhcp
         <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-slate-100 gap-4">
           <div>
             <div class="flex items-center gap-2">
-              <span class="text-lg font-bold text-slate-900">正式版 v1.1.0</span>
+              <span class="text-lg font-bold text-slate-900">正式版 v1.2.0</span>
               <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Latest</span>
             </div>
             <p class="text-xs text-slate-500 mt-1">内置 AtomDNS v0.7.1 核心 · 架构 x86_64 / aarch64_cortex-a53 / aarch64_generic · musl 静态二进制</p>
@@ -875,7 +835,7 @@ uci commit dhcp
               </div>
               <div>
                 <div class="font-bold text-slate-900 text-sm flex items-center gap-2">
-                  <span>atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</span>
+                  <span>atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk</span>
                 </div>
                 <div class="text-xs text-slate-500 mt-1">
                   完整校验和请以 Release 内的 <code class="font-mono text-slate-700">SHA256SUMS</code> 为准
@@ -883,7 +843,7 @@ uci commit dhcp
               </div>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <a href="https://github.com/github-xihe/atomdns-openwrt/releases/download/v1.1.0/atomdns-1.1.0-r1-aarch64_cortex-a53-openwrt-25.12.apk" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white shadow-sm transition-colors flex items-center gap-1">
+              <a href="https://github.com/github-xihe/atomdns-openwrt/releases/download/v1.2.0/atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white shadow-sm transition-colors flex items-center gap-1">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
                 <span>下载 APK</span>
               </a>
@@ -901,7 +861,7 @@ uci commit dhcp
                 <div class="text-xs text-slate-500 mt-1">官方发布的完整校验和签名文件</div>
               </div>
             </div>
-            <a href="https://github.com/github-xihe/atomdns-openwrt/releases/download/v1.1.0/SHA256SUMS" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 transition-colors self-start sm:self-center">
+            <a href="https://github.com/github-xihe/atomdns-openwrt/releases/download/v1.2.0/SHA256SUMS" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 transition-colors self-start sm:self-center">
               下载校验文件
             </a>
           </div>
@@ -942,11 +902,11 @@ uci commit dhcp
         <!-- FAQ 2 -->
         <div class="border border-slate-200 rounded-xl overflow-hidden">
           <button onclick="toggleFaq(this)" class="w-full p-4 sm:p-5 text-left font-bold text-slate-900 text-sm flex items-center justify-between bg-white hover:bg-slate-50 transition-colors">
-            <span>为什么默认端口选在 5335，而不是 5353？</span>
+            <span>为什么默认端口选在 53，而不是 5353？</span>
             <svg class="w-4 h-4 text-slate-400 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
           </button>
           <div class="faq-content hidden px-5 pb-5 text-xs text-slate-600 leading-relaxed border-t border-slate-100 pt-3">
-            在绝大多数 Linux 与 OpenWrt 系统中，端口 5353 是标准 mDNS (Multicast DNS) 组播端口，常被 avahi-daemon 或类似苹果设备发现协议占用。为了避免发生端口冲突导致服务闪退，本包标准选用 5335 端口。如有特殊需求可在 LuCI 高级设置中自行修改。
+            在绝大多数 Linux 与 OpenWrt 系统中，端口 5353 是标准 mDNS (Multicast DNS) 组播端口，常被 avahi-daemon 或类似苹果设备发现协议占用。为了避免发生端口冲突导致服务闪退，本包标准选用 53 端口。如有特殊需求可在 LuCI 高级设置中自行修改。
           </div>
         </div>
 
@@ -1049,26 +1009,6 @@ uci commit dhcp
         toast.classList.add('opacity-0', 'pointer-events-none', 'translate-y-2');
         toast.classList.remove('opacity-100', 'translate-y-0');
       }, 2000);
-    }
-
-    // 架构模式切换
-    function switchMode(mode) {
-      const btnRelay = document.getElementById('btn-mode-relay');
-      const btnDirect = document.getElementById('btn-mode-direct');
-      const viewRelay = document.getElementById('view-mode-relay');
-      const viewDirect = document.getElementById('view-mode-direct');
-
-      if (mode === 'relay') {
-        btnRelay.className = 'px-4 py-2 rounded-lg bg-white text-brand-700 shadow-sm transition-all';
-        btnDirect.className = 'px-4 py-2 rounded-lg text-slate-600 hover:text-slate-900 transition-all';
-        viewRelay.classList.remove('hidden');
-        viewDirect.classList.add('hidden');
-      } else {
-        btnDirect.className = 'px-4 py-2 rounded-lg bg-white text-brand-700 shadow-sm transition-all';
-        btnRelay.className = 'px-4 py-2 rounded-lg text-slate-600 hover:text-slate-900 transition-all';
-        viewDirect.classList.remove('hidden');
-        viewRelay.classList.add('hidden');
-      }
     }
 
     // FAQ 展开收起手风琴
