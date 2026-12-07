@@ -65,12 +65,13 @@ def patch_domestic(config: pathlib.Path) -> list[str]:
 
 
 def patch_lan_dns(config: pathlib.Path) -> list[str]:
-    """Point the LAN-name upstream at dnsmasq's takeover port (127.0.0.1:5353)."""
+    """Point the LAN-name upstream at dnsmasq's takeover port (127.0.0.1:5353), if present."""
     path = config / "sub_config" / "forward_local.yaml"
     text = path.read_text(encoding="utf-8")
     start = text.find("  - tag: lan_dns")
     if start < 0:
-        raise SystemExit(f"{path}: 找不到 lan_dns 组")
+        print(f"警告: {path}: 未找到 lan_dns 组，跳过改写", file=sys.stderr)
+        return []
     end = text.find("\n  - tag:", start + 1)
     if end < 0:
         end = len(text)
@@ -80,7 +81,8 @@ def patch_lan_dns(config: pathlib.Path) -> list[str]:
     fixed, count = re.subn(r'addr:\s*"udp://[^"]+"',
                            f'addr: "{DNSMASQ_LAN}"', block, count=1)
     if count != 1:
-        raise SystemExit(f"{path}: lan_dns 组里找不到 udp:// 的 addr 行")
+        print(f"警告: {path}: lan_dns 组里未找到 udp:// 的 addr 行，跳过改写", file=sys.stderr)
+        return []
     path.write_text(text[:start] + fixed + text[end:], encoding="utf-8")
     return [f"lan_dns -> {DNSMASQ_LAN}"]
 
