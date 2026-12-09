@@ -108,9 +108,61 @@ function fmtKB(kb) {
 	return kb + ' KB';
 }
 
-function loadStatus() {
+/* 每 5 秒轻量刷新状态，每 6 轮（30 秒）才扫一次 logread、health schema 与系统时区 */
+var HEAVY_EVERY = 6;
+var lastVersion = '';
+var lastLogs = '';
+var lastSchema = {};
+var lastTz = { offset: null, name: '' };
+
+function pad2(n) {
+	return (n < 10 ? '0' : '') + n;
+}
+
+function parseTz(text) {
+	var out = { offset: null, name: '' };
+
+	(text || '').split('\n').forEach(function(line) {
+		var m = /^offset=([+-]\d{2}):?(\d{2})$/.exec(line.trim());
+
+		if (m) {
+			var minutes = parseInt(m[1].slice(1), 10) * 60 + parseInt(m[2], 10);
+			out.offset = m[1].charAt(0) === '-' ? -minutes : minutes;
+			return;
+		}
+
+		m = /^name=(.*)$/.exec(line.trim());
+		if (m)
+			out.name = m[1];
+	});
+
+	return out;
+}
+
+function tzLabel(offset, name) {
+	if (name)
+		return name;
+
+	if (offset == null)
+		return '浏览器本地时区（未取到系统时区）';
+
+	var sign = offset < 0 ? '-' : '+';
+	var abs = Math.abs(offset);
+
+	return 'UTC' + sign + pad2(Math.floor(abs / 60)) + ':' + pad2(abs % 60);
+}
+
+function loadStatus(heavy) {
+	var fetchHeavy = heavy !== false;
+	var versionJob = lastVersion
+		? Promise.resolve({ code: 0, stdout: lastVersion })
+		: sh(BIN, [ 'version' ]);
+	var schemaJob = fetchHeavy ? sh(CFGCTL, [ 'schema' ]) : Promise.resolve(null);
+	var logsJob = fetchHeavy ? sh(CFGCTL, [ 'logs', '60' ]) : Promise.resolve(null);
+	var tzJob = fetchHeavy ? sh(CFGCTL, [ 'tz' ]) : Promise.resolve(null);
+
 	return Promise.all([
-		sh(BIN, [ 'version' ]),
+		versionJob,
 		callServiceList('atomdns', true).catch(function() { return {}; }),
 		sh(INIT, [ 'enabled' ]),
 		rd(CONF),
@@ -119,11 +171,16 @@ function loadStatus() {
 		rd('/proc/uptime'),
 		sh(DNSCTL, [ 'status' ]),
 		sh(CFGCTL, [ 'get' ]),
-		sh(CFGCTL, [ 'schema' ]),
-		sh(CFGCTL, [ 'logs', '60' ])
+		schemaJob,
+		logsJob,
+		tzJob
 	]).then(function(results) {
+		var version = (results[0] && results[0].stdout || '').trim();
+		if (version)
+			lastVersion = version;
+
 		var status = {
-			version: (results[0].stdout || '').trim(),
+			version: lastVersion || version,
 			running: false,
 			pid: null,
 			enabled: results[2].code === 0,
@@ -137,7 +194,11 @@ function loadStatus() {
 			port: '53',
 			dnsmasqPort: '5353',
 			lanIf: 'br-lan',
-			cfgctl: {}
+			cfgctl: {},
+			schemaInfo: lastSchema,
+			logRaw: lastLogs,
+			tzOffset: lastTz.offset,
+			tzName: lastTz.name
 		};
 
 		try {
@@ -156,14 +217,25 @@ function loadStatus() {
 			status.cfgctl = {};
 		}
 
-		try {
-			status.schemaInfo = JSON.parse(results[9].stdout || '{}') || {};
-		}
-		catch (e) {
-			status.schemaInfo = {};
-		}
+		if (fetchHeavy) {
+			try {
+				status.schemaInfo = JSON.parse((results[9] && results[9].stdout) || '{}') || {};
+			}
+			catch (e) {
+				status.schemaInfo = {};
+			}
+			lastSchema = status.schemaInfo;
 
-		status.logRaw = (results[10] && results[10].stdout) || '';
+			status.logRaw = (results[10] && results[10].stdout) || '';
+			lastLogs = status.logRaw;
+
+			var tz = parseTz((results[11] && results[11].stdout) || '');
+			if (tz.offset !== null)
+				lastTz = tz;
+
+			status.tzOffset = lastTz.offset;
+			status.tzName = lastTz.name;
+		}
 
 		if (results[4]) {
 			try {
@@ -252,10 +324,21 @@ function badge(text, ok) {
 	}, text);
 }
 
-function formatAppTime(ts) {
-	var m = /^\d{4}-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(ts);
+/* 应用日志时间戳为 UTC（ISO 8601）；按 OpenWrt 系统时区换算，与 syslog 保持同口径。 */
+function formatAppTime(ts, offsetMinutes) {
+	var d = new Date(/[Zz]|[+-]\d{2}:?\d{2}$/.test(ts) ? ts : ts + 'Z');
 
-	return m ? (m[1] + '-' + m[2] + ' ' + m[3] + ':' + m[4] + ':' + m[5]) : ts;
+	if (isNaN(d.getTime()))
+		return ts;
+
+	if (offsetMinutes == null)
+		return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
+			pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+
+	d = new Date(d.getTime() + offsetMinutes * 60000);
+
+	return pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) + ' ' +
+		pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':' + pad2(d.getUTCSeconds());
 }
 
 function formatServiceLine(line) {
@@ -279,7 +362,7 @@ function formatServiceLine(line) {
 	return m[1] + ' [' + level + '] ' + source + ' · ' + m[4];
 }
 
-function parseLogs(raw) {
+function parseLogs(raw, offsetMinutes) {
 	var out = { service: [], error: [], warn: [], info: [] };
 	var section = '';
 
@@ -301,7 +384,7 @@ function parseLogs(raw) {
 				return;
 			}
 
-			var body = formatAppTime(m[1]) + ' ' + m[3];
+			var body = formatAppTime(m[1], offsetMinutes) + ' ' + m[3];
 
 			if (m[2] === 'ERROR')
 				out.error.push(body);
@@ -374,6 +457,28 @@ function ctlButton(label, command, style, context, after) {
 	}, label);
 }
 
+function clearLogsButton(context, after) {
+	return E('button', {
+		'class': 'btn cbi-button cbi-button-reset',
+		'click': ui.createHandlerFn(context, function() {
+			if (!window.confirm('确定清除应用日志吗？此操作不可恢复。'))
+				return Promise.resolve();
+
+			return sh(CFGCTL, [ 'clear-logs' ]).then(function(result) {
+				if (result.code !== 0)
+					throw new Error((result.stderr || result.stdout ||
+						('exit ' + result.code)).trim());
+
+				ui.addTimeLimitedNotification(null, E('p', {}, '应用日志已清除'), 2500, 'info');
+
+				return after();
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', {}, '清除日志失败：' + err.message), 'error');
+			});
+		})
+	}, '清除应用日志');
+}
+
 function field(label, control) {
 	return E('div', { 'class': 'cbi-value' }, [
 		E('label', { 'class': 'cbi-value-title' }, label),
@@ -383,15 +488,16 @@ function field(label, control) {
 
 return view.extend({
 	load: function() {
-		return loadStatus();
+		return loadStatus(true);
 	},
 
 	render: function(initial) {
 		var context = this;
 		var container = E('div', { 'class': 'cbi-map' });
+		var pollTick = 0;
 
-		function refresh() {
-			return loadStatus().then(draw);
+		function refreshLogs() {
+			return loadStatus(true).then(draw);
 		}
 
 		function saveAdvanced() {
@@ -424,7 +530,7 @@ return view.extend({
 
 				ui.addTimeLimitedNotification(null, E('p', {}, '已保存并重启 AtomDNS'), 3000, 'info');
 
-				return refresh();
+				return refreshLogs();
 			}).catch(function(err) {
 				ui.addNotification(null, E('p', {}, '保存失败：' + err.message), 'error');
 			});
@@ -488,11 +594,11 @@ return view.extend({
 						})
 					}, '打开 WebUI'),
 					' ',
-					actionButton('启动', 'start', 'cbi-button-apply', context, refresh),
+					actionButton('启动', 'start', 'cbi-button-apply', context, refreshLogs),
 					' ',
-					actionButton('停止', 'stop', 'cbi-button-reset', context, refresh),
+					actionButton('停止', 'stop', 'cbi-button-reset', context, refreshLogs),
 					' ',
-					actionButton('重启', 'restart', 'cbi-button-action', context, refresh),
+					actionButton('重启', 'restart', 'cbi-button-action', context, refreshLogs),
 					' ',
 					E('button', {
 						'class': 'btn cbi-button ' + (status.enabled ? 'cbi-button-reset' : 'cbi-button-apply'),
@@ -510,7 +616,7 @@ return view.extend({
 									status.enabled ? '已停止并禁用自启（DNS 已恢复）'
 										: '已启动并启用自启（DNS 已接管）'), 3000, 'info');
 
-								return refresh();
+								return refreshLogs();
 							}).catch(function(err) {
 								ui.addNotification(null, E('p', {}, '操作失败：' + err.message), 'error');
 							});
@@ -524,10 +630,19 @@ return view.extend({
 				E('table', { 'class': 'table' }, [ E('tbody', {}, rows) ])
 			]);
 
-			var parsed = parseLogs(status.logRaw);
+			var parsed = parseLogs(status.logRaw, status.tzOffset);
 			var logs = E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '日志'),
-				E('p', {}, '每 5 秒刷新。按来源/级别细分；级别与来源为中文标注，日志正文保持原文。'),
+				E('p', {}, '按来源/级别细分；级别与来源为中文标注，日志正文保持原文。' +
+					'应用日志时间按 OpenWrt 系统时区（' + tzLabel(status.tzOffset, status.tzName) +
+					'）换算，与接管与服务的系统日志同口径。' +
+					'状态每 5 秒刷新，日志与配置 schema 每 30 秒刷新一次。'),
+				E('div', { 'style': 'margin:0 0 12px' }, [
+					clearLogsButton(context, refreshLogs),
+					E('span', {
+						'style': 'margin-left:8px;color:#666;font-size:12px'
+					}, '仅清空应用日志文件；接管与服务（系统日志）保留')
+				]),
 				logBlock('service', '接管与服务', parsed.service),
 				logBlock('error', '应用错误', parsed.error),
 				logBlock('warn', '应用警告', parsed.warn),
@@ -541,7 +656,7 @@ return view.extend({
 					'HomeProxy/sing-box 的代理链路不受影响。'),
 				field('DNS 接管', [
 					badge(status.takeover ? '已接管' : '未接管', status.takeover), ' ',
-					ctlButton('重新接管', 'apply', 'cbi-button-apply', context, refresh)
+					ctlButton('重新接管', 'apply', 'cbi-button-apply', context, refreshLogs)
 				]),
 				field('AtomDNS 监听端口', E('input', {
 					'type': 'text',
@@ -582,9 +697,9 @@ return view.extend({
 							'click': ui.createHandlerFn(context, saveAdvanced)
 						}, '保存并重启'),
 						status.cfgctl.override ? E('p', {
-							'style': 'margin-top:8px;color:#b26a00'
-						}, '检测到 AtomDNS WebUI 已保存过设置（webinfo/settings.json），' +
-							'它会覆盖这里的 YAML 修改。') : ''
+							'style': 'margin-top:8px;color:#666'
+						}, '当前显示值已同步 AtomDNS WebUI 的差异设置（webinfo/settings.json）；' +
+							'在此保存后会自动清理对应差异，两端保持一致。') : ''
 					])
 				])
 			]);
@@ -622,7 +737,9 @@ return view.extend({
 			    (active.tagName === 'INPUT' || active.tagName === 'SELECT'))
 				return Promise.resolve();
 
-			return loadStatus().then(draw);
+			pollTick += 1;
+
+			return loadStatus(pollTick % HEAVY_EVERY === 0).then(draw);
 		}, 5);
 
 		return container;

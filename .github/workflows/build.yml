@@ -3,13 +3,17 @@ name: Build OpenWrt APK (amd64 / arm64)
 # 只产出 apk（apk-tools 3.x），面向 OpenWrt / ImmortalWrt 25.X 与 SNAPSHOT；
 # 不产出 opkg/ipk（24.10 及更早），也不打 mips / armv7 等 32 位架构。
 #
-# 流程：先按 CPU 架构编出静态 musl 二进制（amd64 / arm64 各一次），
-# 再用各平台 SDK 打包 —— 同一份 arm64 二进制在不同 SDK 下打出不同 arch 的 apk。
+# 流程：
+#   1. lint：校验脚本语法、Python、JS 与 JSON（PR 与构建均执行）；
+#   2. binary：按 CPU 架构编出静态 musl 二进制（amd64 / arm64 各一次）；
+#   3. package：每个包架构用 OpenWrt 25.12 SDK 打一次通用 apk（静态二进制 +
+#      shell/JS 不依赖发行版 libc，OpenWrt 25.12 / SNAPSHOT / ImmortalWrt 25.12 通用）。
 
 on:
   push:
     tags:
       - 'v*'
+  pull_request:
   workflow_dispatch:
     inputs:
       version:
@@ -22,7 +26,11 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   # 上游 AtomDNS 源码与配套配置：源码按 tag 浅克隆，并校验提交哈希
@@ -33,15 +41,35 @@ env:
   RUST_TOOLCHAIN: '1.96.0'
   ZIGLANG_VERSION: '0.17.1'
   CARGO_ZIGBUILD_VERSION: '0.24.1'
-  # 发行线：OpenWrt 25.12 最新正式版 + SNAPSHOT，以及 ImmortalWrt 25.12。
-  # 三者都是 apk，同一平台的包架构名一致。
+  # 打包用 SDK 版本：静态 musl 二进制 + 脚本/JS 不依赖系统 libc，
+  # 产出的 apk 通用于 OpenWrt 25.12 / SNAPSHOT 与 ImmortalWrt 25.12。
   OPENWRT_RELEASE: '25.12.6'
-  IMMORTALWRT_RELEASE: '25.12.2'
 
 jobs:
+  lint:
+    name: Lint scripts & assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check shell, Python, JS and JSON
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n files/atomdns.init files/atomdns-dnsctl files/atomdns-configctl build-bundle.sh
+          shellcheck -s sh -S warning -e SC2034,SC3043 \
+            files/atomdns.init files/atomdns-dnsctl files/atomdns-configctl build-bundle.sh
+          python3 -m py_compile scripts/*.py tools/*.py
+          node --check luci/htdocs/luci-static/resources/view/atomdns/overview.js
+          jq empty luci/root/usr/share/luci/menu.d/*.json luci/root/usr/share/rpcd/acl.d/*.json
+
   prepare:
     name: Prepare matrix
-    runs-on: ubuntu-22.04
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       tag: ${{ steps.version.outputs.tag }}
@@ -64,7 +92,7 @@ jobs:
           echo "tag=$V" >> "$GITHUB_OUTPUT"
           echo "number=${V#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Build platform x SDK matrix
+      - name: Build architecture matrix
         id: plan
         shell: bash
         run: |
@@ -72,27 +100,23 @@ jobs:
           python3 - <<'PY' > /tmp/matrix.json
           import json, os
 
-          # 要覆盖的 amd64 / arm64 平台；arch 必须与 SDK 的 apk arch 一致。
-          # 只出这三个包架构：x86_64 / aarch64_cortex-a53 / aarch64_generic。
-          platforms = [
+          sdk_base = (
+              "https://downloads.openwrt.org/releases/"
+              + os.environ["OPENWRT_RELEASE"]
+              + "/targets"
+          )
+          # 三个通用包架构：x86_64 / aarch64_cortex-a53 / aarch64_generic。
+          rows = [
               dict(arch="x86_64", board="x86", subtarget="64",
-                   binary="amd64", rust="x86_64-unknown-linux-musl"),
+                   binary="amd64", rust="x86_64-unknown-linux-musl",
+                   sdk_base=sdk_base),
               dict(arch="aarch64_cortex-a53", board="mediatek", subtarget="filogic",
-                   binary="arm64", rust="aarch64-unknown-linux-musl"),
+                   binary="arm64", rust="aarch64-unknown-linux-musl",
+                   sdk_base=sdk_base),
               dict(arch="aarch64_generic", board="rockchip", subtarget="armv8",
-                   binary="arm64", rust="aarch64-unknown-linux-musl"),
+                   binary="arm64", rust="aarch64-unknown-linux-musl",
+                   sdk_base=sdk_base),
           ]
-          sources = [
-              dict(source="openwrt-25.12",
-                   sdk_base="https://downloads.openwrt.org/releases/"
-                             + os.environ["OPENWRT_RELEASE"] + "/targets"),
-              dict(source="openwrt-snapshot",
-                   sdk_base="https://downloads.openwrt.org/snapshots/targets"),
-              dict(source="immortalwrt-25.12",
-                   sdk_base="https://downloads.immortalwrt.org/releases/"
-                             + os.environ["IMMORTALWRT_RELEASE"] + "/targets"),
-          ]
-          rows = [{**p, **s} for p in platforms for s in sources]
           print(json.dumps({"include": rows}, ensure_ascii=False))
           PY
           {
@@ -101,12 +125,13 @@ jobs:
             echo
             echo "JSON"
           } >> "$GITHUB_OUTPUT"
-          python3 -c 'import json; d=json.load(open("/tmp/matrix.json")); print(len(d["include"]), "package combos")'
+          python3 -c 'import json; d=json.load(open("/tmp/matrix.json")); print(len(d["include"]), "arch packages")'
 
   binary:
     name: Build ${{ matrix.binary }} static binary
-    needs: prepare
-    runs-on: ubuntu-22.04
+    needs: [lint, prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -119,12 +144,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Cache cargo registry & git
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ matrix.rust }}-${{ env.UPSTREAM_COMMIT }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ matrix.rust }}-
+
       # --- Rust: official toolchain (rustup), never OpenWrt's rust package ---
       - name: Install Rust toolchain (rustup)
         shell: bash
         run: |
           set -euo pipefail
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors \
+            https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"
           . "$HOME/.cargo/env"
           rustup target add "${{ matrix.rust }}" --toolchain "${RUST_TOOLCHAIN}"
@@ -135,7 +173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --user \
+          python3 -m pip install --user --break-system-packages \
             "ziglang==${ZIGLANG_VERSION}" "cargo-zigbuild==${CARGO_ZIGBUILD_VERSION}"
           # ziglang 的 wheel 不安装 console script，二进制在包目录里。
           ZIG=$(python3 -c 'import ziglang, os; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')
@@ -199,9 +237,10 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: ${{ matrix.source }} · ${{ matrix.arch }}
+    name: Package · ${{ matrix.arch }}
     needs: [prepare, binary]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
@@ -226,24 +265,35 @@ jobs:
         run: |
           set -euo pipefail
           ls -l out
-          curl -fsSL -o /tmp/config_rust.zip \
+          curl -fsSL --connect-timeout 20 --max-time 300 --retry 5 --retry-all-errors \
+            -o /tmp/config_rust.zip \
             "https://github.com/jasonxtt/atomdns/releases/download/${UPSTREAM_TAG}/config_rust.zip"
           echo "${CONFIG_ZIP_SHA256}  /tmp/config_rust.zip" | sha256sum -c -
           ./build-bundle.sh "out/atomdns-linux-${{ matrix.binary }}.tar.gz" /tmp/config_rust.zip dist
           HASH=$(sha256sum "dist/atomdns-openwrt-${VERSION}-${ARCH}.tar.gz" | cut -d' ' -f1)
           echo "BUNDLE_HASH=$HASH" >> "$GITHUB_ENV"
 
-      # --- OpenWrt / ImmortalWrt SDK: packaging only (no Rust inside OpenWrt) ---
-      - name: Download the ${{ matrix.source }} SDK
+      # --- OpenWrt SDK: packaging only (no Rust inside OpenWrt) ---
+      - name: Download & verify OpenWrt ${{ env.OPENWRT_RELEASE }} SDK
         shell: bash
         run: |
           set -euo pipefail
           DIR="${SDK_BASE}/${{ matrix.board }}/${{ matrix.subtarget }}"
-          FILE=$(curl -fsSL "$DIR/" \
+          FILE=$(curl -fsSL --connect-timeout 20 --max-time 60 --retry 5 --retry-all-errors "$DIR/" \
             | grep -oE '[a-z0-9._-]*sdk-[^"<>]+\.tar\.zst' | head -n1 || true)
           [ -n "$FILE" ] || { echo "::error::no SDK in $DIR"; exit 1; }
           echo "SDK: $DIR/$FILE"
-          curl -fsSL -o /tmp/sdk.tar.zst "$DIR/$FILE"
+          curl -fsSL --connect-timeout 20 --max-time 60 --retry 5 --retry-all-errors \
+            -o /tmp/sha256sums "$DIR/sha256sums"
+          curl -fsSL --connect-timeout 20 --max-time 600 --retry 5 --retry-all-errors \
+            -o /tmp/sdk.tar.zst "$DIR/$FILE"
+          EXPECT=$(awk -v f="$FILE" '{ p = $2; sub(/^\*/, "", p); if (p == f) { print $1; exit } }' /tmp/sha256sums)
+          [ -n "$EXPECT" ] || { echo "::error::sha256sums 里找不到 $FILE"; exit 1; }
+          ACTUAL=$(sha256sum /tmp/sdk.tar.zst | cut -d' ' -f1)
+          if [ "$ACTUAL" != "$EXPECT" ]; then
+            echo "::error::SDK sha256 mismatch: $ACTUAL != $EXPECT"
+            exit 1
+          fi
           mkdir -p /tmp/sdk
           tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk --strip-components=1
           test -x /tmp/sdk/scripts/feeds
@@ -260,7 +310,7 @@ jobs:
           mkdir -p package/atomdns
           cp "$GITHUB_WORKSPACE/Makefile" package/atomdns/Makefile
           make defconfig >/dev/null
-          # 命令行覆盖架构后缀和该架构源包的 sha256；Makefile 里的默认值只服务本地 aarch64 构建。
+          # 命令行覆盖架构后缀、包版本号和该架构源包的 sha256；Makefile 里的默认值只服务本地 aarch64 构建。
           make ATOMDNS_ARCH="${ARCH}" ATOMDNS_VERSION="${VERSION}" PKG_HASH="${BUNDLE_HASH}" \
             package/atomdns/compile V=s -j"$(nproc)"
           APK=$(find bin/packages -path "*/${ARCH}/*" -name 'atomdns-*.apk' | head -n1)
@@ -275,7 +325,7 @@ jobs:
             || { echo "::error::apk version mismatch, expected ${VERSION}-rN"; exit 1; }
           mkdir -p "$GITHUB_WORKSPACE/dist"
           NAME=$(basename "$APK" .apk)
-          cp "$APK" "$GITHUB_WORKSPACE/dist/${NAME}-${ARCH}-${{ matrix.source }}.apk"
+          cp "$APK" "$GITHUB_WORKSPACE/dist/${NAME}-${ARCH}.apk"
 
       - name: Write checksums
         shell: bash
@@ -289,7 +339,7 @@ jobs:
       - name: Upload apk artifact
         uses: actions/upload-artifact@v7
         with:
-          name: atomdns-apk-${{ matrix.arch }}-${{ matrix.source }}
+          name: atomdns-apk-${{ matrix.arch }}
           path: |
             dist/*.apk
             dist/SHA256SUMS
@@ -299,7 +349,10 @@ jobs:
     name: Publish release
     needs: [prepare, package]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
-    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
