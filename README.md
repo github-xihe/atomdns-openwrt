@@ -52,8 +52,7 @@
 
 ### 1. 确认包架构
 
-每个平台 × 发行线各有一个 apk，文件名形如
-`atomdns-1.2.0-r1-<arch>-<openwrt-25.12|openwrt-snapshot|immortalwrt-25.12>.apk`。
+每个包架构提供一个通用 apk，文件名形如 `atomdns-1.2.0-r1-<arch>.apk`。
 先在路由器上查自己的包架构：
 
 ```sh
@@ -62,25 +61,19 @@ grep -m1 'DISTRIB_ARCH' /etc/openwrt_release
 
 | 查到的 `DISTRIB_ARCH` | 选哪个 apk |
 | --- | --- |
-| `x86_64` | `atomdns-1.2.0-r1-x86_64-openwrt-25.12.apk`（或 `-openwrt-snapshot`） |
-| `aarch64_cortex-a53` | `atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk` |
-| `aarch64_generic` | `atomdns-1.2.0-r1-aarch64_generic-openwrt-25.12.apk` |
+| `x86_64` | `atomdns-1.2.0-r1-x86_64.apk` |
+| `aarch64_cortex-a53` | `atomdns-1.2.0-r1-aarch64_cortex-a53.apk` |
+| `aarch64_generic` | `atomdns-1.2.0-r1-aarch64_generic.apk` |
 
-发行线后缀只表示用哪套 SDK 打包，内容是同一份静态 musl 二进制：
-
-- `openwrt-25.12`：OpenWrt 25.12.x 正式版，CI 固定 `OPENWRT_RELEASE=25.12.6`；
-- `openwrt-snapshot`：OpenWrt SNAPSHOT（25.12 之后的 main，gcc 15 工具链）；
-- `immortalwrt-25.12`：ImmortalWrt 25.12.x，CI 固定 `IMMORTALWRT_RELEASE=25.12.2`。
-
-ImmortalWrt 与 OpenWrt 的包架构名一致、apk 格式同为 apk-tools 3，同 arch 的包可互换安装；
-实测 `aarch64_generic` 的 openwrt-25.12 与 immortalwrt-25.12 两个包字节完全相同。
+二进制为静态 musl 链接、其余文件为 shell 与 JS，不依赖系统 libc，统一由 OpenWrt 25.12 SDK
+打包，**通用于 OpenWrt 25.12 / SNAPSHOT 与 ImmortalWrt 25.12**（均为 apk-tools 3）。
 
 ### 2. 安装
 
 ```sh
-scp atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk root@<router>:/tmp/
+scp atomdns-1.2.0-r1-aarch64_cortex-a53.apk root@<router>:/tmp/
 ssh root@<router>
-apk add --allow-untrusted /tmp/atomdns-1.2.0-r1-aarch64_cortex-a53-openwrt-25.12.apk
+apk add --allow-untrusted /tmp/atomdns-1.2.0-r1-aarch64_cortex-a53.apk
 ```
 
 > 自建包没有签名索引，必须带 `--allow-untrusted`。
@@ -149,9 +142,12 @@ LAN 客户端 ──:53──▶ nft dns_hijack（dstnat - 5）──▶ AtomDNS
 - **DNS 接管**：已接管/未接管、`LAN(br-lan) :53 → AtomDNS :53`、`dnsmasq :5353`；
 - **配置 schema**：读 `/api/v1/system/health`，全新安装显示“程序要求 8，已应用 0”；
 - **日志**：分四块——接管与服务 / 应用错误 / 应用警告 / 应用信息，
-  级别和来源用中文标注（如 `01:38:07 [错误] DNS 接管 · …`），日志正文保持原文；
+  级别和来源用中文标注（如 `01:38:07 [错误] DNS 接管 · …`），应用日志自动按 OpenWrt
+  系统时区换算（与 syslog 同口径），支持一键**清除应用日志**；状态每 5 秒刷新，日志与
+  schema 每 30 秒刷新；
 - **操作**：启动 / 停止 / 重启 / 停止并禁用自启 / 打开 WebUI；
-- **高级设置**：重新接管、AtomDNS 监听端口、RealIP/FakeIP、SOCKS5、保存并重启。
+- **高级设置**：重新接管、AtomDNS 监听端口、RealIP/FakeIP、SOCKS5、保存并重启；
+  读取与保存均与 AtomDNS WebUI（`webinfo/settings.json`）保持同步。
 
 > 保存配置时先备份、写后跑 `atomdns check` 校验，失败自动回滚；并发保存已串行化。
 
@@ -162,6 +158,8 @@ LAN 客户端 ──:53──▶ nft dns_hijack（dstnat - 5）──▶ AtomDNS
 - `scripts/patch-config.py`
   - 国内组默认加入 **腾讯 DoH/DoT**（`doh.pub` / `dot.pub`，`dial_addr 119.29.29.29`），
     `concurrent` 调整为 4；
+  - 注入 **`lan_dns`** 上游组（`udp://127.0.0.1:5353`）与 `sequence_6666` 内网域名
+    matcher（`.lan` / `.local` / `.home.arpa` / `.arpa`），确保新装即可解析内网主机名；
   - 把 `config-extra/whitelist.txt` 的直连域名追加到 `rule/whitelist.txt`
     （白名单 → 直连 → 国内组），默认包含 8 个游戏/平台域名。
 - `scripts/update-rules.py`
@@ -305,7 +303,8 @@ make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.2.0 PKG_HASH="$HASH" \
    里 `lan_dns` 组指向 `udp://127.0.0.1:5353`，真要改 dnsmasq 端口，这一处必须同步改。
 4. `/etc/atomdns/` 在 apk 保护路径内，升级时新默认值会落成 `*.apk-new`，旧配置保留。
 5. 程序自带的在线更新只支持 linux/amd64；arm64 设备升级统一走 apk（配置不会被覆盖）。
-6. SDK 按目录实时解析文件名；仅打 OpenWrt 25.12.6、OpenWrt SNAPSHOT、ImmortalWrt 25.12.2 三条发行线。
+6. SDK 按目录实时解析文件名并校验 `sha256sums`；每个架构用 OpenWrt 25.12.6 SDK 打一次通用 apk，
+   兼容 OpenWrt 25.12 / SNAPSHOT 与 ImmortalWrt 25.12。
 7. 只提供 `x86_64` / `aarch64_cortex-a53` / `aarch64_generic` 三个包架构；
    Raspberry Pi 4/5 等 `aarch64_cortex-a72` / `aarch64_cortex-a76` 平台暂未覆盖。
 
