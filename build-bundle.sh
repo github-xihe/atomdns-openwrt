@@ -10,7 +10,7 @@ set -eu
 BIN_TAR=${1:?需要预编译的 atomdns 二进制 tar.gz（amd64 或 arm64）}
 CONF_ZIP=${2:?需要 config_rust.zip}
 OUT_DIR=${3:-dist}
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # 包/发布版本号；CI 传 VERSION=<x.y.z>，本地默认 1.2.0
 VERSION=${VERSION:-1.2.0}
 case "$VERSION" in

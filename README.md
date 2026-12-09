@@ -213,31 +213,31 @@ nft list chain inet fw4 dns_hijack
 
 ### CI（推荐）
 
-`.github/workflows/build.yml` 在 **tag `v*`** 或手动触发时运行，共四个 job：
+`.github/workflows/build.yml` 在 **PR**（仅跑 `lint`）、**tag `v*`** 或手动触发时运行，共五个 job：
 
-1. **prepare**：解析版本号，并按「平台 × SDK」生成打包矩阵
-   （`x86_64` / `aarch64_cortex-a53` / `aarch64_generic` ×
-   `openwrt-25.12` / `openwrt-snapshot` / `immortalwrt-25.12`，共 9 个包）；
-2. **binary**：amd64 与 arm64 各编一次静态 musl 二进制（rustup `1.96.0` +
+1. **lint**：校验 shell 脚本（`sh -n` + `shellcheck`）、Python、LuCI JS 与 JSON 配置；
+2. **prepare**：解析版本号，并生成 3 个通用包架构的打包矩阵
+   （`x86_64` / `aarch64_cortex-a53` / `aarch64_generic`）；
+3. **binary**：amd64 与 arm64 各编一次静态 musl 二进制（rustup `1.96.0` +
    `cargo-zigbuild`，按 tag 浅克隆并校验上游提交哈希），作为 artifact 复用，避免每个平台重复编译；
-3. **package**：每个矩阵项下载对应 SDK，`build-bundle.sh` 组装源包，
+4. **package**：每个架构下载 OpenWrt 25.12 SDK 并校验同目录 `sha256sums`，`build-bundle.sh` 组装源包，
    用 `make ATOMDNS_ARCH=<arch> ATOMDNS_VERSION=<x.y.z> PKG_HASH=<源包 sha256> package/atomdns/compile`
    打包（`ATOMDNS_VERSION` 与发布 tag 一致），校验 apk 的 `arch` 与 `version` 后上传；
-4. **release**：tag 构建或 `publish=true` 时汇总全部 apk，重算总 `SHA256SUMS`，
+5. **release**：tag 构建或 `publish=true` 时汇总全部 apk，重算总 `SHA256SUMS`，
    `gh release create` / 已存在则 `gh release upload --clobber`，并把
    `docs/release-<tag>.md` 同步为 Release 说明。
 
-所有 SDK 均按目录实时解析文件名（`openwrt-sdk-*` / `immortalwrt-sdk-*`），
-发行版小版本升级只需改 `OPENWRT_RELEASE` / `IMMORTALWRT_RELEASE` 两个变量。
+由于二进制为静态 musl 链接、其余文件为 shell 与 JS，不依赖系统 libc，每个架构只需用 OpenWrt
+25.12 SDK 打一次通用 apk，即可通用于 OpenWrt 25.12 / SNAPSHOT 与 ImmortalWrt 25.12。
+SDK 按目录实时解析文件名（`openwrt-sdk-*`），小版本升级只需改 `OPENWRT_RELEASE`。
 
-#### 维护：加平台 / 加发行线
+#### 维护：加平台
 
 矩阵定义在 `prepare` 步骤的内联 Python 里，不需要改别处：
 
-- **加一个包架构**：在 `platforms` 列表追加一行
-  `dict(arch=..., board=..., subtarget=..., binary="amd64"|"arm64", rust=...)`，
+- **加一个包架构**：在 `rows` 列表追加一行
+  `dict(arch=..., board=..., subtarget=..., binary="amd64"|"arm64", rust=..., sdk_base=sdk_base)`，
   `arch` 必须等于该 SDK 的 `packages/index.json` 里的 `architecture`；
-- **加一条发行线**：在 `sources` 列表追加一项 `dict(source=..., sdk_base=...)`；
 - 新架构若需要新的 CPU 架构二进制，再到 `binary` job 的 matrix 补一项 Rust target。
 
 ### 本地
@@ -283,11 +283,11 @@ make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.2.0 PKG_HASH="$HASH" \
 
 | 资产 | 说明 |
 | --- | --- |
-| `atomdns-1.2.0-r1-<arch>-<发行线>.apk` | 单包（程序 + 配置 + LuCI + 接管脚本），共 9 个 |
+| `atomdns-<ver>-r1-<arch>.apk` | 单包（程序 + 配置 + LuCI + 接管脚本），共 3 个通用架构包 |
 | `SHA256SUMS` | 全部 apk 的校验和 |
 
 命名规则：`<arch>` ∈ `x86_64` / `aarch64_cortex-a53` / `aarch64_generic`，
-`<发行线>` ∈ `openwrt-25.12` / `openwrt-snapshot` / `immortalwrt-25.12`。
+通用于 OpenWrt 25.12 / SNAPSHOT 与 ImmortalWrt 25.12（apk-tools 3.x）。
 
 每个 apk 的 `arch` 与 `version` 均由 CI 用 `apk adbdump` 断言后才上传。
 
