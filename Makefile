@@ -5,17 +5,17 @@
 # procd 脚本 + LuCI 页面」打成一个 apk。
 #
 # 用法（详见 README.md）：
-#   VERSION=1.2.0 ./build-bundle.sh atomdns-linux-arm64.tar.gz config_rust.zip dist
-#   cp dist/atomdns-openwrt-1.2.0-aarch64.tar.gz <sdk>/dl/
+#   VERSION=1.3.0 ./build-bundle.sh atomdns-linux-arm64.tar.gz config_rust.zip dist
+#   cp dist/atomdns-openwrt-1.3.0-aarch64.tar.gz <sdk>/dl/
 #   cp Makefile <sdk>/package/atomdns/Makefile
-#   cd <sdk> && make ATOMDNS_VERSION=1.2.0 package/atomdns/compile V=s
+#   cd <sdk> && make ATOMDNS_VERSION=1.3.0 package/atomdns/compile V=s
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=atomdns
 # 包版本；CI 用 ATOMDNS_VERSION=<x.y.z> 传发布 tag（必须与 build-bundle.sh 的
-# VERSION 一致，否则 CI 的 apk version 断言会失败），本地默认 1.2.0。
-PKG_VERSION:=$(if $(ATOMDNS_VERSION),$(ATOMDNS_VERSION),1.2.0)
+# VERSION 一致，否则 CI 的 apk version 断言会失败），本地默认 1.3.0。
+PKG_VERSION:=$(if $(ATOMDNS_VERSION),$(ATOMDNS_VERSION),1.3.0)
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
