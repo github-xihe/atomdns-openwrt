@@ -1,4 +1,4 @@
-# AtomDNS for OpenWrt v1.3.0
+# AtomDNS for OpenWrt v1.2.1
 
 上游升级版：内置 [AtomDNS](https://github.com/jasonxtt/atomdns) **v0.8.1** 核心（含 `v0.8.0` 上游 UDP 丢包自动重传、缓存未命中合流、Flush 退还内存与 `v0.8.1` 可选 HTTP Basic 认证），打包为单个 OpenWrt apk，带 LuCI 控制台和可逆的 DNS 接管。
 
@@ -10,11 +10,11 @@
   - **Flush 退还内存与存储优化（`v0.8.0`）**：清空缓存时重建表并主动将空闲内存退还系统，`top_domains` 改为紧凑存储；上游 UDP 套接字池改为 O(1) 查找，双上游竞速不再额外开任务。
   - **WebUI 与管理 API 可选 HTTP Basic 认证（`v0.8.1`）**：默认关闭；同时设置环境变量 `ATOMDNS_WEB_USER` 与 `ATOMDNS_WEB_PASS` 时开启，统一保护 WebUI 页面、`/api/*`、`/plugins/*` 与健康检查接口。
   - **配置 schema 保持为 8**：配置格式、规则语义与接口输出不变，老版本升级无需迁移配置。
-- **打包版本**：`1.3.0-r1`；程序版本（`atomdns version` / WebUI「程序版本」）为 `v0.8.1`，WebUI 清单（`/` 与 `/lg/`）注入 `v1.3.0`。
+- **打包版本**：`1.2.1-r1`；程序版本（`atomdns version` / WebUI「程序版本」）为 `v0.8.1`，WebUI 清单（`/` 与 `/lg/`）注入 `v1.2.1`。
 
 ## 资产
 
-共 3 个通用架构 apk，文件名 `atomdns-1.3.0-r1-<arch>.apk`：
+共 3 个通用架构 apk，文件名 `atomdns-1.2.1-r1-<arch>.apk`：
 
 | `<arch>` | 适用平台 |
 | --- | --- |
@@ -37,9 +37,9 @@
 
 ```sh
 # 先查设备包架构：grep -m1 DISTRIB_ARCH /etc/openwrt_release
-scp atomdns-1.3.0-r1-aarch64_cortex-a53.apk root@<router>:/tmp/
+scp atomdns-1.2.1-r1-aarch64_cortex-a53.apk root@<router>:/tmp/
 ssh root@<router>
-apk add --allow-untrusted /tmp/atomdns-1.3.0-r1-aarch64_cortex-a53.apk
+apk add --allow-untrusted /tmp/atomdns-1.2.1-r1-aarch64_cortex-a53.apk
 ```
 
 安装后：AtomDNS 直接监听 `:53`（UDP/TCP），dnsmasq 自动移至 `127.0.0.1:5353` 只答内网名字，WebUI `http://<router>:9099/`，LuCI 入口「服务 → AtomDNS」。
