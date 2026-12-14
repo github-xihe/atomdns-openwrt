@@ -11,8 +11,8 @@ BIN_TAR=${1:?需要预编译的 atomdns 二进制 tar.gz（amd64 或 arm64）}
 CONF_ZIP=${2:?需要 config_rust.zip}
 OUT_DIR=${3:-dist}
 HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# 包/发布版本号；CI 传 VERSION=<x.y.z>，本地默认 1.2.0
-VERSION=${VERSION:-1.2.0}
+# 包/发布版本号；CI 传 VERSION=<x.y.z>，本地默认 1.2.1
+VERSION=${VERSION:-1.2.1}
 case "$VERSION" in
 	[0-9]*.[0-9]*.[0-9]*) ;;
 	*) echo "VERSION 必须是 x.y.z（当前 '$VERSION'）" >&2; exit 1 ;;
