@@ -20,21 +20,74 @@ import json
 import os
 import pathlib
 import sys
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
 USER_AGENT = "atomdns-openwrt-builder/1.0"
 MIN_SRS_BYTES = 1024
+# 单个规则集合的体积上限：避免描述文件指向异常大响应把构建机内存打满。
+MAX_SRS_BYTES = int(os.environ.get("RULES_MAX_BYTES", 32 * 1024 * 1024))
+# 可选的下载域名白名单（逗号分隔，空=不启用；统一小写比较）。
+ALLOW_HOSTS = [
+    h.strip().lower()
+    for h in os.environ.get("RULES_ALLOW_HOSTS", "").split(",")
+    if h.strip()
+]
+
+
+def write_text(path: pathlib.Path, text: str) -> None:
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+def build_timestamp() -> str:
+    """Respect SOURCE_DATE_EPOCH when set for reproducible builds."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch:
+        try:
+            return datetime.fromtimestamp(int(epoch), timezone.utc).isoformat(
+                timespec="seconds"
+            )
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def validate_url(url: str, *, context: str = "") -> str:
+    parsed = urllib.parse.urlsplit(str(url))
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"{context}不支持的协议 {parsed.scheme!r}（只允许 http/https）")
+    host = (parsed.hostname or "").lower()
+    allowed = {h.strip().lower() for h in ALLOW_HOSTS if h.strip()}
+    if allowed and host not in allowed:
+        raise ValueError(f"{context}host {host!r} 不在 RULES_ALLOW_HOSTS 白名单里")
+    return str(url)
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every redirect hop before urllib opens the target connection."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_url(resolved, context="重定向目标 ")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
 def fetch(url: str) -> bytes:
+    validate_url(url)
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read()
+    with opener.open(request, timeout=60) as response:
+        validate_url(response.geturl(), context="重定向后的 ")
+        data = response.read(MAX_SRS_BYTES + 1)
+    if len(data) > MAX_SRS_BYTES:
+        raise ValueError(f"响应超过体积上限 {MAX_SRS_BYTES} 字节")
+    return data
 
 
 def main() -> int:
@@ -102,9 +155,7 @@ def main() -> int:
                 temporary = target.with_name(target.name + ".tmp")
                 temporary.write_bytes(data)
                 os.replace(temporary, target)
-                entry["last_updated"] = datetime.now(timezone.utc).isoformat(
-                    timespec="seconds"
-                )
+                entry["last_updated"] = build_timestamp()
                 dirty = True
 
             records.append(
@@ -115,6 +166,7 @@ def main() -> int:
                     "bytes": len(data),
                     "sha256": sha256(data),
                     "changed": changed,
+                    "host": urllib.parse.urlsplit(str(url)).hostname or "",
                 }
             )
             print(
@@ -123,23 +175,41 @@ def main() -> int:
             )
 
         if dirty:
-            descriptor.write_text(
+            write_text(
+                descriptor,
                 json.dumps(entries, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
             )
 
     record = {
-        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "updated_at": build_timestamp(),
         "sources": records,
         "warnings": warnings,
     }
     webinfo = config / "webinfo"
     webinfo.mkdir(parents=True, exist_ok=True)
-    (webinfo / "rules-updated.json").write_text(
-        json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    write_text(
+        webinfo / "rules-updated.json",
+        json.dumps(record, indent=2, ensure_ascii=False) + "\n",
     )
 
+    hosts = sorted({r["host"] for r in records if r["host"]})
     print(f"rules: {len(records)} checked, {warnings} warning(s)")
+    print(f"rules: 下载来源 {', '.join(hosts) if hosts else '（无）'}")
+    if not ALLOW_HOSTS:
+        print("rules: 未启用域名白名单（可设 RULES_ALLOW_HOSTS=host1,host2）")
+
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and records:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write("### 分流规则更新\n\n")
+            fh.write(f"- 检查 {len(records)} 项，警告 {warnings} 项\n")
+            fh.write(f"- 来源：{', '.join(hosts)}\n\n")
+            fh.write("| 规则 | 大小 | sha256 | 是否变化 |\n| --- | --- | --- | --- |\n")
+            for r in records:
+                fh.write(
+                    f"| {r['name']} | {r['bytes']} B | `{r['sha256'][:12]}` |"
+                    f" {'是' if r['changed'] else '否'} |\n"
+                )
     if warnings and os.environ.get("RULES_STRICT") == "1":
         return 1
     return 0

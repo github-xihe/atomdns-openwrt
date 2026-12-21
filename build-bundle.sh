@@ -48,6 +48,7 @@ tar -xzf "$TMP/bin.tar.gz" -C "$TMP/$NAME" atomdns
 chmod 0755 "$TMP/$NAME/atomdns"
 
 # 配置包：README-rust.md 描述的是 Docker/Go 迁移场景，不放进设备配置目录。
+command -v unzip >/dev/null 2>&1 || { echo "错误: 需要 unzip 解压配置包" >&2; exit 1; }
 unzip -q "$TMP/config_rust.zip" -d "$TMP/conf"
 cp -a "$TMP/conf/." "$TMP/$NAME/config/"
 rm -f "$TMP/$NAME/config/README-rust.md"
@@ -105,19 +106,26 @@ grep -qF '$lan_dns' "$TMP/$NAME/config/config_custom.yaml" || {
 echo "内网域名 -> lan_dns（dnsmasq 127.0.0.1:5353）已写入默认配置"
 
 if [ "${UPDATE_RULES:-1}" = "1" ]; then
-	"$PY" "$(winpath "$HERE/scripts/update-rules.py")" "$(winpath "$TMP/$NAME/config")" || {
+	if ! "$PY" "$(winpath "$HERE/scripts/update-rules.py")" "$(winpath "$TMP/$NAME/config")"; then
+		# RULES_STRICT=1 时规则刷新失败必须中止构建，不能被兜底逻辑吞掉退出码。
+		if [ "${RULES_STRICT:-0}" = "1" ]; then
+			echo "错误: 分流规则在线更新失败（RULES_STRICT=1），中止构建" >&2
+			exit 1
+		fi
 		echo "警告: 分流规则在线更新失败，继续使用随包规则" >&2
-	}
+	fi
 else
 	echo "跳过分流规则在线更新（UPDATE_RULES=0）"
 fi
 
 # 发布版本号写进 WebUI 清单（主界面 + 可选毛玻璃 /lg/ 界面），避免发布新版本时界面仍显示上游版本。
+MANIFEST_COUNT=0
 for MANIFEST in \
 	"$TMP/$NAME/config/ui/main/ui-manifest.json" \
 	"$TMP/$NAME/config/ui/lg/ui-manifest.json" \
 	"$TMP/$NAME/config/ui/main/bundled-ui/lg/ui-manifest.json"; do
 	if [ -f "$MANIFEST" ]; then
+		MANIFEST_COUNT=$((MANIFEST_COUNT + 1))
 		sed -i 's/"ui_version"[[:space:]]*:[[:space:]]*"[^"]*"/"ui_version": "v'"$VERSION"'"/' "$MANIFEST"
 		grep -q "\"ui_version\": \"v$VERSION\"" "$MANIFEST" || {
 			echo "错误: $MANIFEST 版本改写失败" >&2
@@ -125,6 +133,9 @@ for MANIFEST in \
 		}
 	fi
 done
+if [ "$MANIFEST_COUNT" -eq 0 ]; then
+	echo "警告: 配置包里没有找到 ui-manifest.json，WebUI 版本戳未更新" >&2
+fi
 
 cp -a "$HERE/files/." "$TMP/$NAME/files/"
 chmod 0755 "$TMP/$NAME/files/atomdns.init" \

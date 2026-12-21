@@ -78,17 +78,19 @@ jobs:
       - name: Resolve version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            V="${{ inputs.version }}"
+            V="${INPUT_VERSION}"
           else
             V="${GITHUB_REF_NAME}"
           fi
-          case "$V" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "version must look like vX.Y.Z (got '$V')" >&2; exit 1 ;;
-          esac
+          if ! printf '%s' "$V" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "version must look like vX.Y.Z (got '$V')" >&2
+            exit 1
+          fi
           echo "tag=$V" >> "$GITHUB_OUTPUT"
           echo "number=${V#v}" >> "$GITHUB_OUTPUT"
 
@@ -140,6 +142,9 @@ jobs:
             rust: x86_64-unknown-linux-musl
           - binary: arm64
             rust: aarch64-unknown-linux-musl
+    env:
+      BINARY: ${{ matrix.binary }}
+      RUST_TARGET: ${{ matrix.rust }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -165,7 +170,7 @@ jobs:
             https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"
           . "$HOME/.cargo/env"
-          rustup target add "${{ matrix.rust }}" --toolchain "${RUST_TOOLCHAIN}"
+          rustup target add "${RUST_TARGET}" --toolchain "${RUST_TOOLCHAIN}"
           rustc --version
           cargo --version
 
@@ -204,8 +209,8 @@ jobs:
             exit 1
           fi
           cargo zigbuild --locked --manifest-path rust/Cargo.toml \
-            -p atomdns-native-host --release --target "${{ matrix.rust }}"
-          BIN="rust/target/${{ matrix.rust }}/release/atomdns"
+            -p atomdns-native-host --release --target "${RUST_TARGET}"
+          BIN="rust/target/${RUST_TARGET}/release/atomdns"
           test -f "$BIN"
           file "$BIN"
           if file "$BIN" | grep -q 'dynamically linked'; then
@@ -217,7 +222,7 @@ jobs:
           # amd64 是静态链接，能在 runner 上直接跑：断言版本串确实是上游 tag，
           # 防止哪天又把发布 tag 注入回去。arm64 交叉编译无法在 x86 runner 上
           # 执行，只能靠上面的环境变量与上游 build.rs 的契约。
-          if [ "${{ matrix.binary }}" = "amd64" ]; then
+          if [ "${BINARY}" = "amd64" ]; then
             GOT=$("$GITHUB_WORKSPACE/out/atomdns" version)
             if [ "$GOT" != "${UPSTREAM_TAG}" ]; then
               echo "::error::binary reports '$GOT', expected '${UPSTREAM_TAG}'"
@@ -226,8 +231,8 @@ jobs:
             echo "atomdns version: $GOT"
           fi
           tar -C "$GITHUB_WORKSPACE/out" --owner=0 --group=0 --numeric-owner \
-            -czf "$GITHUB_WORKSPACE/out/atomdns-linux-${{ matrix.binary }}.tar.gz" atomdns
-          sha256sum "$GITHUB_WORKSPACE/out/atomdns-linux-${{ matrix.binary }}.tar.gz"
+            -czf "$GITHUB_WORKSPACE/out/atomdns-linux-${BINARY}.tar.gz" atomdns
+          sha256sum "$GITHUB_WORKSPACE/out/atomdns-linux-${BINARY}.tar.gz"
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
@@ -246,6 +251,9 @@ jobs:
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     env:
       ARCH: ${{ matrix.arch }}
+      BOARD: ${{ matrix.board }}
+      SUBTARGET: ${{ matrix.subtarget }}
+      BINARY: ${{ matrix.binary }}
       SDK_BASE: ${{ matrix.sdk_base }}
     steps:
       - name: Checkout
@@ -269,7 +277,7 @@ jobs:
             -o /tmp/config_rust.zip \
             "https://github.com/jasonxtt/atomdns/releases/download/${UPSTREAM_TAG}/config_rust.zip"
           echo "${CONFIG_ZIP_SHA256}  /tmp/config_rust.zip" | sha256sum -c -
-          ./build-bundle.sh "out/atomdns-linux-${{ matrix.binary }}.tar.gz" /tmp/config_rust.zip dist
+          ./build-bundle.sh "out/atomdns-linux-${BINARY}.tar.gz" /tmp/config_rust.zip dist
           HASH=$(sha256sum "dist/atomdns-openwrt-${VERSION}-${ARCH}.tar.gz" | cut -d' ' -f1)
           echo "BUNDLE_HASH=$HASH" >> "$GITHUB_ENV"
 
@@ -278,7 +286,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          DIR="${SDK_BASE}/${{ matrix.board }}/${{ matrix.subtarget }}"
+          DIR="${SDK_BASE}/${BOARD}/${SUBTARGET}"
           FILE=$(curl -fsSL --connect-timeout 20 --max-time 60 --retry 5 --retry-all-errors "$DIR/" \
             | grep -oE '[a-z0-9._-]*sdk-[^"<>]+\.tar\.zst' | head -n1 || true)
           [ -n "$FILE" ] || { echo "::error::no SDK in $DIR"; exit 1; }
@@ -326,23 +334,13 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/dist"
           NAME=$(basename "$APK" .apk)
           cp "$APK" "$GITHUB_WORKSPACE/dist/${NAME}-${ARCH}.apk"
-
-      - name: Write checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd dist
-          ls -l
-          sha256sum *.apk > SHA256SUMS
-          cat SHA256SUMS
+          sha256sum "$GITHUB_WORKSPACE/dist/${NAME}-${ARCH}.apk"
 
       - name: Upload apk artifact
         uses: actions/upload-artifact@v7
         with:
           name: atomdns-apk-${{ matrix.arch }}
-          path: |
-            dist/*.apk
-            dist/SHA256SUMS
+          path: dist/*.apk
           if-no-files-found: error
 
   release:
@@ -368,28 +366,28 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          cd dist
-          # 每个 job 都带自己的 SHA256SUMS，合并后重算一份总的
-          find . -maxdepth 1 -name 'SHA256SUMS' -delete
-          sha256sum *.apk | sort -k2 | tee SHA256SUMS
-          TAG="${{ needs.prepare.outputs.tag }}"
-          cd "$GITHUB_WORKSPACE"
+          shopt -s nullglob
+          APKS=( dist/*.apk )
+          [ "${#APKS[@]}" -ge 1 ] || { echo "::error::dist/ 里没有 apk"; exit 1; }
+          # 各架构 artifact 合并到同一个 dist/，在这里统一生成一份总 SHA256SUMS
+          ( cd dist && sha256sum *.apk | sort -k2 | tee SHA256SUMS )
           NOTES="docs/release-${TAG}.md"
           [ -f "$NOTES" ] || NOTES="docs/release-notes.md"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.apk dist/SHA256SUMS --clobber
+            gh release upload "$TAG" "${APKS[@]}" dist/SHA256SUMS --clobber
             if [ -f "$NOTES" ]; then
               gh release edit "$TAG" --notes-file "$NOTES"
             fi
           elif [ -f "$NOTES" ]; then
-            gh release create "$TAG" dist/*.apk dist/SHA256SUMS \
+            gh release create "$TAG" "${APKS[@]}" dist/SHA256SUMS \
               --title "AtomDNS for OpenWrt ${TAG}" \
               --notes-file "$NOTES" \
               --target "${GITHUB_SHA}"
           else
-            gh release create "$TAG" dist/*.apk dist/SHA256SUMS \
+            gh release create "$TAG" "${APKS[@]}" dist/SHA256SUMS \
               --title "AtomDNS for OpenWrt ${TAG}" \
               --generate-notes \
               --target "${GITHUB_SHA}"
