@@ -21,6 +21,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 EXTRA_WHITELIST = HERE.parent / "config-extra" / "whitelist.txt"
 
 DNSMASQ_LAN = "udp://127.0.0.1:5353"
+DOMESTIC_CONCURRENT = 4
 
 TENCENT = [
     ("腾讯DOH", "https://doh.pub/dns-query", "119.29.29.29"),
@@ -64,40 +65,106 @@ def write_text(path: pathlib.Path, text: str) -> None:
         fh.write(text)
 
 
+def tag_line_re(tag: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?m)^([ \t]*)-[ \t]*tag:[ \t]*{re.escape(tag)}[ \t]*(?:#.*)?$"
+    )
+
+
+def indent_of(line: str) -> str:
+    return line[: len(line) - len(line.lstrip(" \t"))]
+
+
+def find_block_end(lines: list[str], start: int, indent: str) -> int:
+    """Return the index right after the list item starting at `lines[start]`.
+
+    A list item ends at the first non-blank, non-comment line indented no deeper
+    than the item itself (the next sibling tag). Comments at the item's indent
+    are treated as trailing notes for the previous item, so the insertion point
+    stays before them.
+    """
+    j = start + 1
+    while j < len(lines):
+        raw = lines[j].rstrip("\r\n")
+        if raw.strip() == "":
+            j += 1
+            continue
+        if raw.lstrip().startswith("#"):
+            break
+        if len(indent_of(raw)) <= len(indent):
+            break
+        j += 1
+    return j
+
+
+def find_tag_block(text: str, tag: str) -> tuple[int, int] | None:
+    """Locate `[start, end)` span of a `- tag: <tag>` block by indentation."""
+    start_m = tag_line_re(tag).search(text)
+    if start_m is None:
+        return None
+    start = start_m.start()
+    base_indent = len(start_m.group(1))
+    end = len(text)
+    for nxt in re.finditer(r"(?m)^([ \t]*)-[ \t]*tag:", text[start_m.end():]):
+        if len(nxt.group(1)) <= base_indent:
+            end = start_m.end() + nxt.start()
+            break
+    return start, end
+
+
 def patch_domestic(config: pathlib.Path) -> list[str]:
     path = config / "sub_config" / "forward_local.yaml"
     text = path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
     notes: list[str] = []
 
-    if "tag: 腾讯DOH" not in text:
-        marker = '          dial_addr: "223.5.5.5"\n'
-        if marker not in text:
-            raise SystemExit(f"{path}: 找不到 阿里DOH 的 dial_addr 行")
-        block = "".join(
-            f'        - tag: {tag}\n          addr: "{addr}"\n          dial_addr: "{dial}"\n'
-            for tag, addr, dial in TENCENT
-        )
-        text = text.replace(marker, marker + block, 1)
-        notes.append("国内组 +腾讯DOH +腾讯DOT")
+    # 每条腾讯上游单独判重，按 阿里DOH 块缩进插入，不依赖单一 dial_addr 文本锚点。
+    missing = [
+        (tag, addr, dial)
+        for tag, addr, dial in TENCENT
+        if not tag_line_re(tag).search(text)
+    ]
+    if missing:
+        anchor = None
+        for idx, line in enumerate(lines):
+            if re.match(
+                r"^[ \t]*-[ \t]*tag:[ \t]*阿里DOH[ \t]*(?:#.*)?$",
+                line.rstrip("\r\n"),
+            ):
+                anchor = idx
+                break
+        if anchor is None:
+            raise SystemExit(f"{path}: 找不到 阿里DOH 上游块，无法注入腾讯 DoH/DoT")
+        indent = indent_of(lines[anchor].rstrip("\r\n"))
+        insert_at = find_block_end(lines, anchor, indent)
+        entries = [
+            f'{indent}- tag: {tag}\n{indent}  addr: "{addr}"\n{indent}  dial_addr: "{dial}"\n'
+            for tag, addr, dial in missing
+        ]
+        if insert_at > 0 and not lines[insert_at - 1].endswith("\n"):
+            lines[insert_at - 1] += "\n"
+        lines[insert_at:insert_at] = entries
+        text = "".join(lines)
+        notes.append("国内组 " + " ".join(f"+{tag}" for tag, _, _ in missing))
 
-    start = text.find("  - tag: domestic")
-    if start < 0:
+    span = find_tag_block(text, "domestic")
+    if span is None:
         raise SystemExit(f"{path}: 找不到 domestic 组")
-    end = text.find("\n  - tag:", start + 1)
-    if end < 0:
-        end = len(text)
+    start, end = span
     head, body = text[:start], text[start:end]
-    marker = "      concurrent:"
-    pos = body.find(marker)
-    if pos < 0:
-        raise SystemExit(f"{path}: domestic 组没有 concurrent")
-    line_end = body.find("\n", pos)
-    if line_end < 0:
-        line_end = len(body)
-    old_line = body[pos:line_end]
-    if not old_line.startswith("      concurrent: 4"):
-        body = body[:pos] + "      concurrent: 4" + old_line[len("      concurrent: 2"):] + body[line_end:]
-        notes.append("国内组 concurrent=4")
+
+    # 用正则替换数字，避免定长切片在并发数为两位数时截断错位。
+    pattern = re.compile(r"(?m)^([ \t]*concurrent:[ \t]*)([0-9]+)([ \t]*(?:#.*)?)$")
+    match = pattern.search(body)
+    if match is None:
+        raise SystemExit(f"{path}: domestic 组没有找到 concurrent 数字行")
+    if int(match.group(2)) != DOMESTIC_CONCURRENT:
+        body = pattern.sub(
+            lambda m: f"{m.group(1)}{DOMESTIC_CONCURRENT}{m.group(3)}",
+            body,
+            count=1,
+        )
+        notes.append(f"国内组 concurrent={DOMESTIC_CONCURRENT}")
     write_text(path, head + body + text[end:])
     return notes
 
@@ -105,19 +172,21 @@ def patch_domestic(config: pathlib.Path) -> list[str]:
 def ensure_lan_group(path: pathlib.Path) -> list[str]:
     """Make sure forward_local.yaml defines `lan_dns` -> dnsmasq on 5353."""
     text = path.read_text(encoding="utf-8")
-    start = text.find("  - tag: lan_dns")
-    if start < 0:
+    span = find_tag_block(text, "lan_dns")
+    if span is None:
         write_text(path, text.rstrip("\n") + "\n" + LAN_GROUP)
         return [f"lan_dns 组新增（dnsmasq {DNSMASQ_LAN}）"]
 
-    end = text.find("\n  - tag:", start + 1)
-    if end < 0:
-        end = len(text)
+    start, end = span
     block = text[start:end]
     if DNSMASQ_LAN in block:
         return []
-    fixed, count = re.subn(r'addr:\s*"udp://[^"]+"',
-                           f'addr: "{DNSMASQ_LAN}"', block, count=1)
+    fixed, count = re.subn(
+        r'addr:\s*"udp://[^"]+"',
+        f'addr: "{DNSMASQ_LAN}"',
+        block,
+        count=1,
+    )
     if count != 1:
         raise SystemExit(f"{path}: lan_dns 组里找不到 udp:// 的 addr 行")
     write_text(path, text[:start] + fixed + text[end:])
