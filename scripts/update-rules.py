@@ -28,9 +28,11 @@ USER_AGENT = "atomdns-openwrt-builder/1.0"
 MIN_SRS_BYTES = 1024
 # 单个规则集合的体积上限：避免描述文件指向异常大响应把构建机内存打满。
 MAX_SRS_BYTES = int(os.environ.get("RULES_MAX_BYTES", 32 * 1024 * 1024))
-# 可选的下载域名白名单（逗号分隔，空=不启用）。
+# 可选的下载域名白名单（逗号分隔，空=不启用；统一小写比较）。
 ALLOW_HOSTS = [
-    h.strip() for h in os.environ.get("RULES_ALLOW_HOSTS", "").split(",") if h.strip()
+    h.strip().lower()
+    for h in os.environ.get("RULES_ALLOW_HOSTS", "").split(",")
+    if h.strip()
 ]
 
 
@@ -56,25 +58,32 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def fetch(url: str) -> bytes:
+def validate_url(url: str, *, context: str = "") -> str:
     parsed = urllib.parse.urlsplit(str(url))
     if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"不支持的协议 {parsed.scheme!r}（只允许 http/https）")
-    host = parsed.hostname or ""
-    if ALLOW_HOSTS and host not in ALLOW_HOSTS:
-        raise ValueError(f"host {host!r} 不在 RULES_ALLOW_HOSTS 白名单里")
+        raise ValueError(f"{context}不支持的协议 {parsed.scheme!r}（只允许 http/https）")
+    host = (parsed.hostname or "").lower()
+    allowed = {h.strip().lower() for h in ALLOW_HOSTS if h.strip()}
+    if allowed and host not in allowed:
+        raise ValueError(f"{context}host {host!r} 不在 RULES_ALLOW_HOSTS 白名单里")
+    return str(url)
 
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every redirect hop before urllib opens the target connection."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_url(resolved, context="重定向目标 ")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def fetch(url: str) -> bytes:
+    validate_url(url)
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        # 重定向可能把请求带到白名单之外的域名，最终地址也要检查一遍。
-        final = urllib.parse.urlsplit(response.geturl())
-        final_host = final.hostname or ""
-        if final.scheme not in ("http", "https"):
-            raise ValueError(f"重定向到不支持的协议 {final.scheme!r}")
-        if ALLOW_HOSTS and final_host not in ALLOW_HOSTS:
-            raise ValueError(
-                f"重定向后的 host {final_host!r} 不在 RULES_ALLOW_HOSTS 白名单里"
-            )
+    with opener.open(request, timeout=60) as response:
+        validate_url(response.geturl(), context="重定向后的 ")
         data = response.read(MAX_SRS_BYTES + 1)
     if len(data) > MAX_SRS_BYTES:
         raise ValueError(f"响应超过体积上限 {MAX_SRS_BYTES} 字节")
