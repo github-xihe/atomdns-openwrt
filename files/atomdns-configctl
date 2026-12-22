@@ -508,6 +508,15 @@ case "${1:-}" in
 		case "${2:-}" in realip|fakeip) ;; *) echo "bad mode" >&2; exit 2 ;; esac
 		set_mode() { replace_block "$FLAGS" dns_mode default "$1"; }
 		commit_synced "$FLAGS" "$FLAGS.atomdns-bak" set_mode "$2" ui_drop_flag || exit 1
+		# 若尚未生成 webinfo/settings.json（或其中无 flags 段），首次启动会按
+		# rule/switch17.txt（A=fakeip，B=realip）迁移一次；同步写入避免重启回退。
+		if [ -f "$ROOT/rule/switch17.txt" ] && [ ! -L "$ROOT/rule/switch17.txt" ]; then
+			if [ "$2" = "realip" ]; then
+				printf 'B\n' > "$ROOT/rule/switch17.txt"
+			else
+				printf 'A\n' > "$ROOT/rule/switch17.txt"
+			fi
+		fi
 		;;
 	set-socks)
 		s=${2:-}
