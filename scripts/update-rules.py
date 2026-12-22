@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -88,6 +89,110 @@ def fetch(url: str) -> bytes:
     if len(data) > MAX_SRS_BYTES:
         raise ValueError(f"响应超过体积上限 {MAX_SRS_BYTES} 字节")
     return data
+
+
+def refresh_adguard(config: pathlib.Path, records: list[dict]) -> int:
+    """Refresh enabled AdGuard filter lists declared in adguard/config.json."""
+    adguard_dir = (config / "adguard").resolve()
+    manifest = adguard_dir / "config.json"
+    if not manifest.is_file():
+        return 0
+
+    warnings = 0
+    try:
+        entries = json.loads(manifest.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report and keep going
+        print(f"WARN adguard/config.json: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(entries, list):
+        return 0
+
+    dirty = False
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("enabled"):
+            continue
+        url = entry.get("url")
+        rule_id = str(entry.get("id") or "").strip()
+        if not url or not rule_id:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", rule_id):
+            print(f"WARN adguard/config.json: unsafe id {rule_id!r}", file=sys.stderr)
+            warnings += 1
+            continue
+
+        target = (adguard_dir / f"{rule_id}.rules").resolve()
+        try:
+            target.relative_to(adguard_dir)
+        except ValueError:
+            print(f"WARN adguard/config.json: unsafe path {rule_id}", file=sys.stderr)
+            warnings += 1
+            continue
+
+        name = str(entry.get("name") or rule_id)
+        try:
+            raw = fetch(str(url))
+            text = raw.decode("utf-8")
+        except Exception as exc:  # noqa: BLE001 - fail soft
+            print(f"WARN adguard/{name}: download failed: {exc}", file=sys.stderr)
+            warnings += 1
+            continue
+
+        head = text.lstrip()[:64].lower()
+        if head.startswith(("<!doctype", "<html")):
+            print(f"WARN adguard/{name}: unexpected HTML response", file=sys.stderr)
+            warnings += 1
+            continue
+
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        if normalized and not normalized.endswith("\n"):
+            normalized += "\n"
+        rule_count = sum(
+            1
+            for line in normalized.splitlines()
+            if line.strip() and not line.lstrip().startswith(("!", "#"))
+        )
+        if rule_count == 0:
+            print(f"WARN adguard/{name}: empty rule list", file=sys.stderr)
+            warnings += 1
+            continue
+
+        data = normalized.encode("utf-8")
+        old = target.read_bytes() if target.exists() else b""
+        changed = sha256(old) != sha256(data)
+        if changed:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.name + ".tmp")
+            temporary.write_bytes(data)
+            os.replace(temporary, target)
+            entry["rule_count"] = rule_count
+            entry["last_updated"] = build_timestamp()
+            dirty = True
+        elif entry.get("rule_count") != rule_count:
+            entry["rule_count"] = rule_count
+            dirty = True
+
+        records.append(
+            {
+                "name": f"adguard:{name}",
+                "url": str(url),
+                "file": f"adguard/{target.name}",
+                "bytes": len(data),
+                "sha256": sha256(data),
+                "changed": changed,
+                "host": urllib.parse.urlsplit(str(url)).hostname or "",
+            }
+        )
+        print(
+            f"rules: {'updated  ' if changed else 'unchanged'} adguard:{name} "
+            f"{len(data)} bytes ({rule_count} rules) sha256={sha256(data)[:12]}"
+        )
+
+    if dirty:
+        write_text(
+            manifest,
+            json.dumps(entries, indent=2, ensure_ascii=False) + "\n",
+        )
+    return warnings
 
 
 def main() -> int:
@@ -179,6 +284,8 @@ def main() -> int:
                 descriptor,
                 json.dumps(entries, indent=2, ensure_ascii=False) + "\n",
             )
+
+    warnings += refresh_adguard(config, records)
 
     record = {
         "updated_at": build_timestamp(),

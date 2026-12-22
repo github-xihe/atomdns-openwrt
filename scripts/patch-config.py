@@ -3,23 +3,35 @@
 
 Idempotent. Used by build-bundle.sh so CI and local builds ship the same defaults:
 
-1. domestic upstream group gets Tencent DoH + DoT (119.29.29.29) and concurrent=4;
-2. a `lan_dns` upstream group pointing at dnsmasq on 127.0.0.1:5353 is added when
+1. default DNS mode is set to `realip` in sub_config/flags.yaml AND legacy
+   rule/switch17.txt is updated to `B` (realip) — otherwise AtomDNS's first-boot
+   switch migration overrides flags.yaml back to fakeip when webinfo/settings.json
+   does not yet exist;
+2. domestic upstream group gets Tencent DoH + DoT (119.29.29.29) and concurrent=4;
+3. a `lan_dns` upstream group pointing at dnsmasq on 127.0.0.1:5353 is added when
    upstream's config_rust.zip does not ship one, and sequence_6666 gets a matcher
    that sends .lan / .local / .home.arpa / .arpa to it — otherwise a fresh install
    cannot resolve LAN names once the procd script moves dnsmasq off :53;
-3. the extra direct-DoH domains from config-extra/whitelist.txt are appended to
+4. missing enabled AdGuard rule files (e.g. httpdns) are seeded from
+   config-extra/adguard/ so offline builds and first boot have zero missing-file
+   warnings before update-rules.py refreshes them online;
+5. the extra direct-DoH domains from config-extra/whitelist.txt are appended to
    rule/whitelist.txt (whitelist -> direct, domestic DNS group).
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-EXTRA_WHITELIST = HERE.parent / "config-extra" / "whitelist.txt"
+EXTRA_DIR = HERE.parent / "config-extra"
+EXTRA_WHITELIST = EXTRA_DIR / "whitelist.txt"
+EXTRA_ADGUARD = EXTRA_DIR / "adguard"
 
+DNS_MODE = "realip"
+SWITCH17_REALIP = "B"
 DNSMASQ_LAN = "udp://127.0.0.1:5353"
 DOMESTIC_CONCURRENT = 4
 
@@ -246,6 +258,82 @@ def patch_whitelist(config: pathlib.Path) -> list[str]:
     return added
 
 
+def patch_dns_mode(config: pathlib.Path) -> list[str]:
+    """Set default DNS mode to realip in both flags.yaml and legacy rule/switch17.txt.
+
+    AtomDNS performs a one-time legacy switch migration when webinfo/settings.json
+    has no `flags` section: rule/switch17.txt = A forces fakeip, B means realip.
+    Keeping switch17.txt in sync ensures fresh installs boot cleanly into realip
+    with zero legacy-override warnings.
+    """
+    notes: list[str] = []
+    flags_path = config / "sub_config" / "flags.yaml"
+    if not flags_path.is_file():
+        raise SystemExit(f"{flags_path}: 找不到 flags.yaml，无法设置默认 dns_mode")
+    text = flags_path.read_text(encoding="utf-8")
+    span = find_tag_block(text, "dns_mode")
+    if span is None:
+        raise SystemExit(f"{flags_path}: 找不到 dns_mode feature_flag")
+    start, end = span
+    head, body = text[:start], text[start:end]
+    pattern = re.compile(
+        r"(?m)^([ \t]*default:[ \t]*)([A-Za-z0-9_]+)([ \t]*(?:#.*)?)$"
+    )
+    match = pattern.search(body)
+    if match is None:
+        raise SystemExit(f"{flags_path}: dns_mode 块里找不到 default 字段")
+    if match.group(2) != DNS_MODE:
+        body = pattern.sub(
+            lambda m: f"{m.group(1)}{DNS_MODE}{m.group(3)}",
+            body,
+            count=1,
+        )
+        write_text(flags_path, head + body + text[end:])
+        notes.append(f"dns_mode 默认值 -> {DNS_MODE}")
+
+    switch17 = config / "rule" / "switch17.txt"
+    if switch17.is_file():
+        cur = switch17.read_text(encoding="utf-8").strip()
+        if cur != SWITCH17_REALIP:
+            write_text(switch17, f"{SWITCH17_REALIP}\n")
+            notes.append(f"rule/switch17.txt {cur or '(空)'} -> {SWITCH17_REALIP} ({DNS_MODE})")
+    return notes
+
+
+def patch_adguard_seed(config: pathlib.Path) -> list[str]:
+    """Seed missing enabled AdGuard rule files from config-extra/adguard/."""
+    manifest = config / "adguard" / "config.json"
+    if not manifest.is_file():
+        return []
+    entries = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        return []
+    adguard_dir = (config / "adguard").resolve()
+    notes: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("enabled"):
+            continue
+        rule_id = str(entry.get("id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", rule_id):
+            continue
+        target = (adguard_dir / f"{rule_id}.rules").resolve()
+        try:
+            target.relative_to(adguard_dir)
+        except ValueError:
+            continue
+        if target.is_file() and target.stat().st_size > 0:
+            continue
+        seed = EXTRA_ADGUARD / f"{rule_id}.rules"
+        if seed.is_file():
+            content = seed.read_text(encoding="utf-8").replace("\r\n", "\n")
+            if content and not content.endswith("\n"):
+                content += "\n"
+            write_text(target, content)
+            name = entry.get("name") or rule_id
+            notes.append(f"adguard 种子补齐 {name} ({target.name})")
+    return notes
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: patch-config.py <config-dir>", file=sys.stderr)
@@ -255,8 +343,10 @@ def main() -> int:
         print(f"not an AtomDNS config dir: {config}", file=sys.stderr)
         return 2
 
-    notes = patch_domestic(config)
+    notes = patch_dns_mode(config)
+    notes += patch_domestic(config)
     notes += patch_lan_dns(config)
+    notes += patch_adguard_seed(config)
     added = patch_whitelist(config)
 
     for note in notes:

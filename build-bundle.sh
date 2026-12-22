@@ -66,18 +66,8 @@ else
 	grep -n 'listen: ":53"' "$TMP/$NAME/config/config_custom.yaml"
 fi
 
-# 默认运行模式改为 realip：上游默认是 fakeip，但 FakeIP 需要本机 6666/1053 的
-# FakeIP 上游；OpenWrt 上通常搭配 HomeProxy/sing-box（真实 IP），用 fakeip
-# 会让被代理域名解析失败。用户可在 LuCI 高级设置里改回 fakeip。
-awk '
-	/- tag:[ \t]*dns_mode/ { inb = 1 }
-	inb && /^[ \t]*default:/ { sub(/default:[ \t]*[A-Za-z0-9_]+/, "default: realip"); inb = 0 }
-	{ print }
-' "$TMP/$NAME/config/sub_config/flags.yaml" > "$TMP/$NAME/config/sub_config/flags.yaml.tmp"
-mv "$TMP/$NAME/config/sub_config/flags.yaml.tmp" "$TMP/$NAME/config/sub_config/flags.yaml"
-grep -n 'default: realip' "$TMP/$NAME/config/sub_config/flags.yaml" | head -1
-
-# CI 与本地构建统一注入默认项，然后从 srs 描述文件的 url 拉取最新分流规则。
+# CI 与本地构建统一由 patch-config.py 注入默认项（realip + switch17=B、国内腾讯 DoH/DoT、
+# lan_dns、AdGuard 种子规则与白名单），再由 update-rules.py 拉取最新 SRS 与 AdGuard 规则。
 PY=${PYTHON:-}
 if [ -z "$PY" ]; then
 	for candidate in python3 python; do
@@ -87,6 +77,26 @@ fi
 [ -n "$PY" ] || { echo "错误: 需要 python3（或设置 PYTHON=/path/to/python）" >&2; exit 1; }
 
 "$PY" "$(winpath "$HERE/scripts/patch-config.py")" "$(winpath "$TMP/$NAME/config")"
+
+# 断言默认运行模式为 realip，且旧版迁移文件 rule/switch17.txt 同步为 B（RealIP）：
+# 若 switch17.txt 仍为 A，首次无 webinfo/settings.json 启动时会被迁移覆写回 fakeip。
+if ! awk '
+	/^[ \t]*-[ \t]*tag:[ \t]*dns_mode([ \t]*(#.*)?)?$/ { f = 1; next }
+	/^[ \t]*-[ \t]*tag:/ { f = 0 }
+	f && /^[ \t]*default:[ \t]*realip([ \t]*(#.*)?)?$/ { ok = 1; exit }
+	END { exit (ok ? 0 : 1) }
+' "$TMP/$NAME/config/sub_config/flags.yaml"; then
+	echo "错误: flags.yaml 的 dns_mode 默认值不是 realip（patch-config.py 未生效）" >&2
+	exit 1
+fi
+if [ -f "$TMP/$NAME/config/rule/switch17.txt" ]; then
+	SW17=$(tr -d ' \t\r\n' < "$TMP/$NAME/config/rule/switch17.txt")
+	if [ "$SW17" != "B" ]; then
+		echo "错误: rule/switch17.txt 应为 B（RealIP），实际为 '$SW17'" >&2
+		exit 1
+	fi
+fi
+echo "默认运行模式 -> realip（flags.yaml + rule/switch17.txt=B）已校验"
 
 # 默认配置必须自带 lan_dns：procd 脚本把 dnsmasq 挪到 5353 之后，.lan / .local
 # 的解析全靠它。上游 config_rust.zip 不含该组与 matcher，由 patch-config.py 补；
@@ -117,6 +127,26 @@ if [ "${UPDATE_RULES:-1}" = "1" ]; then
 else
 	echo "跳过分流规则在线更新（UPDATE_RULES=0）"
 fi
+
+# 断言 adguard/config.json 中每个已启用的规则列表都有非空 .rules 文件，
+# 避免新装启动时出现 skipping enabled rule / cannot open 警告。
+"$PY" - "$(winpath "$TMP/$NAME/config")" <<'PY'
+import json, pathlib, sys
+cfg = pathlib.Path(sys.argv[1])
+manifest = cfg / "adguard" / "config.json"
+if manifest.is_file():
+    entries = json.loads(manifest.read_text(encoding="utf-8"))
+    if isinstance(entries, list):
+        missing = []
+        for item in entries:
+            if isinstance(item, dict) and item.get("enabled") and item.get("id"):
+                rules = cfg / "adguard" / f"{item['id']}.rules"
+                if not rules.is_file() or rules.stat().st_size == 0:
+                    missing.append(f"{item.get('name', item['id'])} ({rules.name})")
+        if missing:
+            raise SystemExit("错误: 已启用的 AdGuard 规则缺少文件: " + ", ".join(missing))
+PY
+echo "AdGuard 已启用规则文件已校验"
 
 # 发布版本号写进 WebUI 清单（主界面 + 可选毛玻璃 /lg/ 界面），避免发布新版本时界面仍显示上游版本。
 MANIFEST_COUNT=0
