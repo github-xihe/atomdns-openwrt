@@ -19,7 +19,7 @@ on:
       version:
         description: 'Release version (vX.Y.Z)'
         required: true
-        default: 'v1.2.1'
+        default: 'v1.3.0'
       publish:
         description: 'Create/update the GitHub Release for this version'
         type: boolean
@@ -35,9 +35,9 @@ concurrency:
 env:
   # 上游 AtomDNS 源码与配套配置：源码按 tag 浅克隆，并校验提交哈希
   # （GitHub 自动生成的 tag tarball 字节会变化，不能拿它当稳定校验值）
-  UPSTREAM_TAG: v0.8.1
-  UPSTREAM_COMMIT: e408b3f83a9c6928f9b45f6c9a79b8e668b8cd2a
-  CONFIG_ZIP_SHA256: c18afcb15c9e3be8c9b344b1c99c3f032be0fd24e3073a37bbad3244708d1d0b
+  UPSTREAM_TAG: v0.9.0
+  UPSTREAM_COMMIT: b2a6dab4328938588e0d0977c18a78d06eaf5fc4
+  CONFIG_ZIP_SHA256: 876526aaf649782c28207e85df7387b924055856c9fc3d6a788f513ea7d91321
   RUST_TOOLCHAIN: '1.96.0'
   ZIGLANG_VERSION: '0.17.1'
   CARGO_ZIGBUILD_VERSION: '0.24.1'
@@ -196,7 +196,7 @@ jobs:
           . "$HOME/.cargo/env"
           # 程序版本（atomdns version / WebUI 的「程序版本」/ 更新检查）必须报上游
           # 代码版本，而不是本包的发布 tag。上游 build.rs 读这里的环境变量并打
-          # 进二进制；不设则回退到 crate 版本（同样是 v0.8.1）。包版本由 apk
+          # 进二进制；不设则回退到 crate 版本（同样是 v0.9.0）。包版本由 apk
           # 的 version 字段（vX.Y.Z-rN）体现，两者不要混。
           export ATOMDNS_BUILD_VERSION="${UPSTREAM_TAG}"
           echo "binary build version: ${ATOMDNS_BUILD_VERSION}"
