@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-3fb950?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-OpenWrt%2025.12%20%7C%20SNAPSHOT%20%7C%20ImmortalWrt%2025.12%20%7C%20amd64%2Farm64-8957e5?style=flat-square)](#)
 [![Rust](https://img.shields.io/badge/rust-1.96%20official%20toolchain-orange?style=flat-square&logo=rust)](#)
-[![Upstream](https://img.shields.io/badge/upstream-atomdns%20v0.8.1-555?style=flat-square)](https://github.com/jasonxtt/atomdns)
+[![Upstream](https://img.shields.io/badge/upstream-atomdns%20v0.9.0-555?style=flat-square)](https://github.com/jasonxtt/atomdns)
 
 </div>
 
@@ -25,7 +25,7 @@
 | `aarch64_cortex-a53` | mediatek/filogic（Filogic 820/830）、qualcommax | `aarch64-unknown-linux-musl` |
 | `aarch64_generic` | rockchip/armv8、armsr/armv8、bcm4908 等通用 arm64 | `aarch64-unknown-linux-musl` |
 
-> **发布版本 v1.2.1** 是打包版本号；内置程序由上游 AtomDNS **v0.8.1** 源码编译，
+> **发布版本 v1.3.0** 是打包版本号；内置程序由上游 AtomDNS **v0.9.0** 源码编译，
 > 使用 **rustup 官方工具链**（`x86_64-unknown-linux-musl` / `aarch64-unknown-linux-musl`
 > + `cargo-zigbuild`）生成静态 musl 二进制；同一份 arm64 二进制按各 SDK 的包架构分别打 apk。
 > OpenWrt SDK 只负责打包，**不在 OpenWrt 里编译 Rust**。
@@ -52,7 +52,7 @@
 
 ### 1. 确认包架构
 
-每个包架构提供一个通用 apk，文件名形如 `atomdns-1.2.1-r1-<arch>.apk`。
+每个包架构提供一个通用 apk，文件名形如 `atomdns-1.3.0-r1-<arch>.apk`。
 先在路由器上查自己的包架构：
 
 ```sh
@@ -61,9 +61,9 @@ grep -m1 'DISTRIB_ARCH' /etc/openwrt_release
 
 | 查到的 `DISTRIB_ARCH` | 选哪个 apk |
 | --- | --- |
-| `x86_64` | `atomdns-1.2.1-r1-x86_64.apk` |
-| `aarch64_cortex-a53` | `atomdns-1.2.1-r1-aarch64_cortex-a53.apk` |
-| `aarch64_generic` | `atomdns-1.2.1-r1-aarch64_generic.apk` |
+| `x86_64` | `atomdns-1.3.0-r1-x86_64.apk` |
+| `aarch64_cortex-a53` | `atomdns-1.3.0-r1-aarch64_cortex-a53.apk` |
+| `aarch64_generic` | `atomdns-1.3.0-r1-aarch64_generic.apk` |
 
 二进制为静态 musl 链接、其余文件为 shell 与 JS，不依赖系统 libc，统一由 OpenWrt 25.12 SDK
 打包，**通用于 OpenWrt 25.12 / SNAPSHOT 与 ImmortalWrt 25.12**（均为 apk-tools 3）。
@@ -71,9 +71,9 @@ grep -m1 'DISTRIB_ARCH' /etc/openwrt_release
 ### 2. 安装
 
 ```sh
-scp atomdns-1.2.1-r1-aarch64_cortex-a53.apk root@<router>:/tmp/
+scp atomdns-1.3.0-r1-aarch64_cortex-a53.apk root@<router>:/tmp/
 ssh root@<router>
-apk add --allow-untrusted /tmp/atomdns-1.2.1-r1-aarch64_cortex-a53.apk
+apk add --allow-untrusted /tmp/atomdns-1.3.0-r1-aarch64_cortex-a53.apk
 ```
 
 > 自建包没有签名索引，必须带 `--allow-untrusted`。
@@ -169,7 +169,7 @@ LAN 客户端 ──:53──▶ nft dns_hijack（dstnat - 5）──▶ AtomDNS
   - 单个规则下载失败只告警，保留随包版本，不阻塞发布（`RULES_STRICT=1` 可改为失败）；
   - 构建记录写入 `webinfo/rules-updated.json`。
 
-> 关闭在线规则更新：`UPDATE_RULES=0 VERSION=1.2.1 ./build-bundle.sh ...`
+> 关闭在线规则更新：`UPDATE_RULES=0 VERSION=1.3.0 ./build-bundle.sh ...`
 
 ## 🧱 接管规则为什么不会丢
 
@@ -246,29 +246,29 @@ rustup target add x86_64-unknown-linux-musl     # 或 aarch64-unknown-linux-musl
 pip install ziglang cargo-zigbuild
 
 # 1) 编译静态二进制（浅克隆上游 tag 并核对提交）
-#    ATOMDNS_BUILD_VERSION 是「程序版本」，必须写上游 tag（v0.8.1），不要写包版本：
+#    ATOMDNS_BUILD_VERSION 是「程序版本」，必须写上游 tag（v0.9.0），不要写包版本：
 #    它会进 atomdns version / WebUI「程序版本」/ 更新检查。省略时上游回退到
-#    crate 版本，结果同样是 v0.8.1。
-git clone --depth 1 --branch v0.8.1 https://github.com/jasonxtt/atomdns.git
+#    crate 版本，结果同样是 v0.9.0。
+git clone --depth 1 --branch v0.9.0 https://github.com/jasonxtt/atomdns.git
 cd atomdns
-test "$(git rev-parse HEAD)" = e408b3f83a9c6928f9b45f6c9a79b8e668b8cd2a
-ATOMDNS_BUILD_VERSION=v0.8.1 cargo zigbuild --locked \
+test "$(git rev-parse HEAD)" = b2a6dab4328938588e0d0977c18a78d06eaf5fc4
+ATOMDNS_BUILD_VERSION=v0.9.0 cargo zigbuild --locked \
   --manifest-path rust/Cargo.toml -p atomdns-native-host --release --target x86_64-unknown-linux-musl
 tar -C rust/target/x86_64-unknown-linux-musl/release \
   --owner=0 --group=0 --numeric-owner -czf /tmp/atomdns-linux-amd64.tar.gz atomdns
 cd -
 
 # 2) 组装源包（ARCH 同时决定源包名与 apk 的 arch）
-ARCH=x86_64 VERSION=1.2.1 ./build-bundle.sh /tmp/atomdns-linux-amd64.tar.gz \
+ARCH=x86_64 VERSION=1.3.0 ./build-bundle.sh /tmp/atomdns-linux-amd64.tar.gz \
   /path/to/config_rust.zip dist
 
 # 3) 进 SDK 打包（架构后缀、版本号与 sha256 都从命令行传入，无需改 Makefile）
-HASH=$(sha256sum dist/atomdns-openwrt-1.2.1-x86_64.tar.gz | cut -d' ' -f1)
+HASH=$(sha256sum dist/atomdns-openwrt-1.3.0-x86_64.tar.gz | cut -d' ' -f1)
 mkdir -p <sdk>/package/atomdns && cp Makefile <sdk>/package/atomdns/
-cp dist/atomdns-openwrt-1.2.1-x86_64.tar.gz <sdk>/dl/
+cp dist/atomdns-openwrt-1.3.0-x86_64.tar.gz <sdk>/dl/
 cd <sdk> && make defconfig
 # ATOMDNS_VERSION 必须与上面 build-bundle.sh 的 VERSION 一致
-make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.2.1 PKG_HASH="$HASH" \
+make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.3.0 PKG_HASH="$HASH" \
   package/atomdns/compile V=s
 ```
 
@@ -276,7 +276,7 @@ make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.2.1 PKG_HASH="$HASH" \
 
 ## 📦 发布
 
-当前正式版：**[v1.2.1](https://github.com/github-xihe/atomdns-openwrt/releases/tag/v1.2.1)**
+当前正式版：**[v1.3.0](https://github.com/github-xihe/atomdns-openwrt/releases/tag/v1.3.0)**
 （由 CI 自动构建并发布，tag 指向构建提交）
 
 | 资产 | 说明 |
@@ -291,8 +291,8 @@ make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.2.1 PKG_HASH="$HASH" \
 
 版本策略：`vX.Y.Z` 是**打包发布版本**（apk 的 `version` 字段、镜像/清单文件名、WebUI 的
 `ui_version`）；**程序版本**（`atomdns version`、WebUI「程序版本」、在线更新检查）固定为
-上游源码 tag `v0.8.1`，由 CI 在编译时通过 `ATOMDNS_BUILD_VERSION="${UPSTREAM_TAG}"` 注入，
-不随本仓库发布号变化。这样排查问题时不会把「包发到 1.2.x」误当成「程序升到了 1.2」。
+上游源码 tag `v0.9.0`，由 CI 在编译时通过 `ATOMDNS_BUILD_VERSION="${UPSTREAM_TAG}"` 注入，
+不随本仓库发布号变化。这样排查问题时不会把「包发到 1.3.x」误当成「程序升到了 1.3」。
 
 ## ⚠️ 注意
 
@@ -312,4 +312,4 @@ make ATOMDNS_ARCH=x86_64 ATOMDNS_VERSION=1.2.1 PKG_HASH="$HASH" \
 
 本仓库的打包脚本、procd 脚本、DNS 接管脚本与 LuCI 视图均为 **GPL-3.0**（见 [LICENSE](LICENSE)）。
 AtomDNS 本体版权归 [jasonxtt/atomdns](https://github.com/jasonxtt/atomdns)（GPL-3.0）；
-本仓库不直接分发上游源码，CI 在构建时按固定 tag 浅克隆，并校验提交哈希 `e408b3f`。
+本仓库不直接分发上游源码，CI 在构建时按固定 tag 浅克隆，并校验提交哈希 `b2a6dab`。
